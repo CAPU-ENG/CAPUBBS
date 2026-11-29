@@ -10,7 +10,7 @@ import {
   type ThreadAttachmentInfo,
   type ThreadEditorViewer,
 } from '../api/thread';
-import { publishThreadContent } from '../api/threadPublishing';
+import { POST_CONTENT_MAX_LENGTH, POST_CONTENT_TOO_LONG_MESSAGE, publishThreadContent } from '../api/threadPublishing';
 import {
   getRichTextEditorHtmlValue,
   getRichTextEditorStorageValue,
@@ -469,8 +469,8 @@ export function ThreadComposePage() {
   async function publish() {
     if (!request || !canPublish) return;
     const html = normalizeFloorQuotesForLegacyStorage(getRichTextEditorHtmlValue(editorValue));
-    if (html.length > 100_000) {
-      setStatus('正文超过 10 万字符，请精简内容或检查是否粘贴了过大的图片。');
+    if (html.length > POST_CONTENT_MAX_LENGTH) {
+      setStatus(POST_CONTENT_TOO_LONG_MESSAGE);
       setStatusIsError(true);
       return;
     }

@@ -21,6 +21,7 @@ import { TableDialog } from './TableDialog';
 import { useRichTextEditorTables } from './RichTextEditor.tableActions';
 import { RichTextEditorControls } from './RichTextEditor.controls';
 import { escapeMarkdownLinkText, hasModeSwitchingContent, plainTextLength } from './RichTextEditor.content';
+import { clearRichTextFormatting } from './RichTextEditor.clearFormatting';
 import {
   defaultRichTextFontSize,
   defaultTextColor,
@@ -83,6 +84,7 @@ export {
 } from './RichTextEditor.content';
 
 export type RichTextEditorHandle = {
+  clearFormatting: () => void;
   openImageUpload: () => void;
 };
 
@@ -717,6 +719,15 @@ export function RichTextEditor({
   };
 
   useImperativeHandle(handleRef, () => ({
+    clearFormatting: () => {
+      if (value.mode === 'markdown') return;
+      setActivePopover(null);
+      setIsColorPickerOpen(false);
+      savedRangeRef.current = null;
+      selectedRichImageRef.current = null;
+      setRichImageResizeHandle(null);
+      updateContent(clearRichTextFormatting(value.content));
+    },
     openImageUpload: () => {
       saveSelection();
       setIsColorPickerOpen(false);

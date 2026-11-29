@@ -32,6 +32,9 @@ type ThreadPublishingOptions = {
   publishTimeoutMs?: number;
 };
 
+export const POST_CONTENT_MAX_LENGTH = 100_000;
+export const POST_CONTENT_TOO_LONG_MESSAGE = '正文超过 10 万字符，请精简内容或检查是否粘贴了过大的图片。';
+
 export class ThreadPublishingError extends Error {
   constructor(message: string) {
     super(message);
@@ -50,8 +53,8 @@ export async function publishThreadContent(
   request: ThreadPublicationRequest,
   options: ThreadPublishingOptions = {},
 ): Promise<PublishedThreadResult> {
-  if (request.text.length > 100_000) {
-    throw new ThreadPublishingError('正文超过 10 万字符，请精简内容或检查是否粘贴了过大的图片。');
+  if (request.text.length > POST_CONTENT_MAX_LENGTH) {
+    throw new ThreadPublishingError(POST_CONTENT_TOO_LONG_MESSAGE);
   }
   const action = request.tid ? 'reply' : 'post';
   const body = new URLSearchParams({

@@ -1,5 +1,5 @@
 import { DialogLayer, DialogPresence } from '../layout/DialogPresence';
-import { Eye, ImageUp, Moon, Paperclip, Sun, Trash2, UploadCloud, X } from 'lucide-react';
+import { Eye, ImageUp, Moon, Paperclip, RemoveFormatting, Sun, Trash2, UploadCloud, X } from 'lucide-react';
 import {
   useEffect,
   useRef,
@@ -9,6 +9,7 @@ import {
   type RefObject,
 } from 'react';
 import type { ThreadAttachmentUploadProgress } from '../../api/thread';
+import { POST_CONTENT_TOO_LONG_MESSAGE } from '../../api/threadPublishing';
 import { getFloorDecorationPath } from '../../data/floorDecoration';
 import type { ThreadAttachment, ThreadAuthor } from '../../data/thread';
 import { useFloorDecorationEnabled } from '../../hooks/useAssistiveFeatures';
@@ -143,6 +144,7 @@ export function PostEditor({
   const richTextEditorRef = useRef<RichTextEditorHandle>(null);
   const headingId = id ? `${id}-title` : `${name}-editor-title`;
   const statusIsAutoSave = status === AUTO_SAVE_STATUS;
+  const canClearFormatting = statusIsError && status === POST_CONTENT_TOO_LONG_MESSAGE && editorValue.mode !== 'markdown';
 
   return (
     <section
@@ -224,6 +226,16 @@ export function PostEditor({
             {statusIsAutoSave && <span aria-hidden="true" className="reply-editor-auto-save-dot">·</span>}
             {status}
           </span>
+        )}
+        {canClearFormatting && (
+          <Button
+            onClick={() => richTextEditorRef.current?.clearFormatting()}
+            onMouseDown={(event) => event.preventDefault()}
+            type="button"
+          >
+            <RemoveFormatting size={15} />
+            清除格式
+          </Button>
         )}
         <div className="reply-editor-submit">
           <Button disabled={previewDisabled} onClick={onPreview} type="button">

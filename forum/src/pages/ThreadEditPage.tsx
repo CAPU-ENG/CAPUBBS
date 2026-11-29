@@ -46,6 +46,7 @@ import {
 import { getTitleIndentationClassName } from '../utils/titleIndentation';
 import { useConfirmDialog } from '../components/ConfirmDialog';
 import { DraftRestoreCard } from '../components/thread/DraftRestoreCard';
+import { POST_CONTENT_MAX_LENGTH, POST_CONTENT_TOO_LONG_MESSAGE } from '../api/threadPublishing';
 
 const AUTO_SAVE_DELAY_MS = 1_200;
 
@@ -319,8 +320,8 @@ export function ThreadEditPage() {
     if (!floor || !canSave) return;
 
     const html = normalizeFloorQuotesForLegacyStorage(getRichTextEditorHtmlValue(editorValue));
-    if (html.length > 100_000) {
-      setSaveError('正文超过 10 万字符，请精简内容或检查是否粘贴了过大的图片。');
+    if (html.length > POST_CONTENT_MAX_LENGTH) {
+      setSaveError(POST_CONTENT_TOO_LONG_MESSAGE);
       return;
     }
 
