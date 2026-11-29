@@ -1,5 +1,5 @@
 import { DialogLayer, DialogPresence } from '../layout/DialogPresence';
-import { Combine, Eye, ImageUp, Moon, Paperclip, RemoveFormatting, Sun, Trash2, UploadCloud, X } from 'lucide-react';
+import { Eye, ImageUp, Moon, Paperclip, RemoveFormatting, Sun, Trash2, UploadCloud, X } from 'lucide-react';
 import {
   useEffect,
   useRef,
@@ -226,16 +226,6 @@ export function PostEditor({
             {statusIsAutoSave && <span aria-hidden="true" className="reply-editor-auto-save-dot">·</span>}
             {status}
           </span>
-        )}
-        {canClearFormatting && (
-          <Button
-            onClick={() => richTextEditorRef.current?.compactFormatting()}
-            onMouseDown={(event) => event.preventDefault()}
-            type="button"
-          >
-            <Combine size={15} />
-            合并格式
-          </Button>
         )}
         {canClearFormatting && (
           <Button

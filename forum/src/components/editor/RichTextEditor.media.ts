@@ -65,7 +65,6 @@ import {
   getRichImageTextAlign,
   type RichImageTextAlign,
 } from './RichTextEditor.imageLayout';
-import { compactRichTextFormatting } from './RichTextEditor.compactFormatting';
 
 export type GalleryDialogState = {
   images: Array<{ alt: string; caption: string; url: string }>;
@@ -568,7 +567,7 @@ export function createRichTextEditorMediaActions({
       setActivePopover(null);
       setIsColorPickerOpen(false);
       insertRichHtml(
-        compactRichTextFormatting(sanitizeMicrosoftWordClipboardHtml(wordHtml))
+        sanitizeMicrosoftWordClipboardHtml(wordHtml)
         || clipboardPlainTextToRichHtml(event.clipboardData.getData('text/plain')),
       );
       return;

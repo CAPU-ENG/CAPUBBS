@@ -15,7 +15,6 @@
     "verify:default-signature": "node --experimental-strip-types verify-default-signature.mjs",
     "verify:floor-quotes": "node --experimental-strip-types verify-floor-quotes.mjs",
     "verify:clear-formatting": "node verify-clear-formatting.mjs",
-    "verify:compact-formatting": "node verify-compact-formatting.mjs",
     "verify:grayscale-colors": "node --experimental-strip-types verify-grayscale-text-colors.mjs",
     "verify:font-sizes": "node --experimental-strip-types verify-forum-font-sizes.mjs",
     "verify:nested-reply": "node --experimental-strip-types verify-nested-reply.mjs",

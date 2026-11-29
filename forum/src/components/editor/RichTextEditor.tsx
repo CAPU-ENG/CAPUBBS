@@ -22,7 +22,6 @@ import { useRichTextEditorTables } from './RichTextEditor.tableActions';
 import { RichTextEditorControls } from './RichTextEditor.controls';
 import { escapeMarkdownLinkText, hasModeSwitchingContent, plainTextLength } from './RichTextEditor.content';
 import { clearRichTextFormatting } from './RichTextEditor.clearFormatting';
-import { compactRichTextFormatting } from './RichTextEditor.compactFormatting';
 import {
   defaultRichTextFontSize,
   defaultTextColor,
@@ -86,7 +85,6 @@ export {
 
 export type RichTextEditorHandle = {
   clearFormatting: () => void;
-  compactFormatting: () => void;
   openImageUpload: () => void;
 };
 
@@ -720,19 +718,16 @@ export function RichTextEditor({
     insertRichHtml('<hr><p><br></p>');
   };
 
-  const rewriteContent = (rewrite: (content: string) => string) => {
-    if (value.mode === 'markdown') return;
-    setActivePopover(null);
-    setIsColorPickerOpen(false);
-    savedRangeRef.current = null;
-    selectedRichImageRef.current = null;
-    setRichImageResizeHandle(null);
-    updateContent(rewrite(value.content));
-  };
-
   useImperativeHandle(handleRef, () => ({
-    clearFormatting: () => rewriteContent(clearRichTextFormatting),
-    compactFormatting: () => rewriteContent(compactRichTextFormatting),
+    clearFormatting: () => {
+      if (value.mode === 'markdown') return;
+      setActivePopover(null);
+      setIsColorPickerOpen(false);
+      savedRangeRef.current = null;
+      selectedRichImageRef.current = null;
+      setRichImageResizeHandle(null);
+      updateContent(clearRichTextFormatting(value.content));
+    },
     openImageUpload: () => {
       saveSelection();
       setIsColorPickerOpen(false);
