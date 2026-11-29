@@ -129,7 +129,7 @@ export function useSearchData(request: SearchRequest) {
 
 async function fetchSearchResults(request: SearchRequest, signal: AbortSignal) {
   const body = request.field === 'user'
-    ? new URLSearchParams({ ask: 'user_profile', username: request.keyword.trim() })
+    ? new URLSearchParams({ ask: 'search', keyword: request.keyword.trim(), type: 'user' })
     : new URLSearchParams({
         ask: 'search',
         mode: 'forum',

@@ -578,6 +578,20 @@ function jiekoufunc_unusedattachinfo($con, $token) {
 }
 
 function jiekoufunc_searchByKeyword($con, $keyword, $token, $type, $bid, $params) {
+    if ($type === 'user') {
+        // Fuzzy username lookup for the new forum; only public profile columns are returned.
+        $term = trim(strval($keyword));
+        if ($term === '') {
+            return array();
+        }
+        $exact = mysqli_real_escape_string($con, $term);
+        $literal = mysqli_real_escape_string($con, addcslashes($term, '\\%_'));
+        $statement = "select username,icon,intro,post,reply,star,regdate from userinfo"
+            . " where username like '%$literal%'"
+            . " order by case when username='$exact' then 0 when username like '$literal%' then 1 else 2 end,"
+            . " (post+reply) desc, username asc limit 100";
+        return jiekoufunc_view_bbs_array($con, $statement);
+    }
     // The new forum opts in; legacy callers retain whole-phrase matching.
     $keywords = array($keyword);
     if (isset($params['mode']) && $params['mode'] === 'forum') {
