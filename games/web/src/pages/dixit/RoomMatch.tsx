@@ -370,61 +370,141 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
   );
 }
 
-interface DropPlace {
-  side: 'left' | 'right';
-  top: number;
-  reach: number;
+type Side = 'left' | 'right';
+interface DropShape {
+  /** Distance from the screen edge to the avatar centre. */
+  cx: number;
+  /** Vertical centre of the avatar. */
+  cy: number;
+  /** 0 = fully drawn back into the edge, 1 = fully out. */
+  a: number;
+}
+interface Tween {
+  from: DropShape;
+  to: DropShape;
+  start: number;
+  delay: number;
+  duration: number;
+}
+
+const HEAD_RADIUS = 30;
+const SLIDE_MS = 520;
+const RETRACT_MS = 300;
+const GROW_MS = 380;
+
+const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+
+function tweenAt(tween: Tween, now: number): { shape: DropShape; done: boolean } {
+  const t = tween.duration <= 0 ? 1 : Math.min(1, Math.max(0, (now - tween.start - tween.delay) / tween.duration));
+  const k = ease(t);
+  const mix = (x: number, y: number) => x + (y - x) * k;
+  return {
+    shape: { cx: mix(tween.from.cx, tween.to.cx), cy: mix(tween.from.cy, tween.to.cy), a: mix(tween.from.a, tween.to.a) },
+    done: t >= 1,
+  };
+}
+
+// dropPath draws the droplet as one closed curve: it leaves the screen edge
+// at the very top, swells out on Bézier shoulders into a round head around
+// the avatar, and runs back into the edge at the very bottom.
+function dropPath(side: Side, width: number, height: number, { cx, cy, a }: DropShape) {
+  if (a < 0.002 || height <= 0) return '';
+  const x = (v: number) => (side === 'left' ? v : width - v).toFixed(1);
+  const y = (v: number) => v.toFixed(1);
+  const c = cx * a;
+  const r = HEAD_RADIUS * a;
+  const top = cy - r;
+  const bottom = cy + r;
+  const bulge = r * 1.33;
+  const shoulder = Math.max(0, c - r * 1.3);
+  return [
+    `M${x(0)},0`,
+    `C${x(0)},${y(top * 0.55)} ${x(shoulder)},${y(top)} ${x(c)},${y(top)}`,
+    `C${x(c + bulge)},${y(top)} ${x(c + bulge)},${y(bottom)} ${x(c)},${y(bottom)}`,
+    `C${x(shoulder)},${y(bottom)} ${x(0)},${y(bottom + (height - bottom) * 0.45)} ${x(0)},${y(height)}`,
+    'Z',
+  ].join(' ');
 }
 
 // TellerDrop is the phase-coloured droplet behind the storyteller's avatar.
-// It clings to the screen edge on that player's side; when the storyteller
-// changes it slides along the edge, or retracts into one edge and grows out
-// of the other.
+// When the storyteller changes it slides along the edge, or draws back into
+// one edge and swells out of the other.
 function TellerDrop({ host, slot, tick }: { host: React.RefObject<HTMLDivElement | null>; slot: number; tick: string }) {
-  const [place, setPlace] = useState<DropPlace | null>(null);
-  const last = useRef<Record<'left' | 'right', DropPlace | null>>({ left: null, right: null });
+  const [box, setBox] = useState({ width: 0, height: 0 });
+  const [, setFrame] = useState(0);
+  const shapes = useRef<Record<Side, DropShape>>({ left: { cx: 0, cy: 0, a: 0 }, right: { cx: 0, cy: 0, a: 0 } });
+  const tweens = useRef<Partial<Record<Side, Tween>>>({});
+  const active = useRef<Side | null>(null);
+  const raf = useRef(0);
 
   useLayoutEffect(() => {
-    const box = host.current;
-    if (!box) return;
-    const measure = () => {
-      const circle = box.querySelector<HTMLElement>(`[data-slot="${slot}"] .seat-circle`);
+    const element = host.current;
+    if (!element) return;
+
+    const run = () => {
+      const now = performance.now();
+      let busy = false;
+      for (const side of ['left', 'right'] as const) {
+        const tween = tweens.current[side];
+        if (!tween) continue;
+        const { shape, done } = tweenAt(tween, now);
+        shapes.current[side] = shape;
+        if (done) delete tweens.current[side];
+        else busy = true;
+      }
+      setFrame((n) => n + 1);
+      raf.current = busy ? requestAnimationFrame(run) : 0;
+    };
+    const animate = (side: Side, to: DropShape, duration: number, delay = 0) => {
+      tweens.current[side] = { from: { ...shapes.current[side] }, to, start: performance.now(), delay, duration };
+      if (!raf.current) raf.current = requestAnimationFrame(run);
+    };
+
+    const measure = (resized: boolean) => {
+      const outer = element.getBoundingClientRect();
+      setBox({ width: outer.width, height: outer.height });
+      const circle = element.querySelector<HTMLElement>(`[data-slot="${slot}"] .seat-circle`);
+      const previous = active.current;
       if (!circle) {
-        setPlace(null);
+        if (previous) animate(previous, { ...shapes.current[previous], a: 0 }, RETRACT_MS);
+        active.current = null;
         return;
       }
-      const outer = box.getBoundingClientRect();
       const rect = circle.getBoundingClientRect();
-      const side = slot < 5 ? 'left' : 'right';
-      const centerX = rect.left + rect.width / 2 - outer.left;
-      const top = rect.top + rect.height / 2 - outer.top;
-      const reach = side === 'left' ? centerX : outer.width - centerX;
-      setPlace({ side, top, reach });
+      const side: Side = slot < 5 ? 'left' : 'right';
+      const centre = rect.left + rect.width / 2 - outer.left;
+      const target: DropShape = {
+        cx: side === 'left' ? centre : outer.width - centre,
+        cy: rect.top + rect.height / 2 - outer.top,
+        a: 1,
+      };
+      if (previous === side) {
+        animate(side, target, resized ? 0 : SLIDE_MS);
+      } else {
+        if (previous) animate(previous, { ...shapes.current[previous], a: 0 }, RETRACT_MS);
+        // Grow out of the edge at the new place; if this side is still on its
+        // way back in, turn it around from where it is instead.
+        if (shapes.current[side].a <= 0.002) shapes.current[side] = { ...target, a: 0 };
+        animate(side, target, GROW_MS, previous ? RETRACT_MS * 0.8 : 0);
+      }
+      active.current = side;
     };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(box);
+
+    measure(false);
+    const observer = new ResizeObserver(() => measure(true));
+    observer.observe(element);
     return () => observer.disconnect();
   }, [host, slot, tick]);
 
-  if (place) last.current[place.side] = place;
+  useEffect(() => () => cancelAnimationFrame(raf.current), []);
 
   return (
-    <>
+    <svg className="teller-drop" width={box.width} height={box.height} aria-hidden="true">
       {(['left', 'right'] as const).map((side) => {
-        const at = last.current[side];
-        if (!at) return null;
-        const active = place?.side === side;
-        return (
-          <span
-            key={side}
-            className={`teller-drop ${side}${active ? ' on' : ''}`}
-            style={{ '--drop-top': `${at.top}px`, '--drop-reach': `${at.reach}px` } as React.CSSProperties}
-            aria-hidden="true"
-          />
-        );
+        const d = dropPath(side, box.width, box.height, shapes.current[side]);
+        return d ? <path key={side} d={d} /> : null;
       })}
-    </>
+    </svg>
   );
 }
 
