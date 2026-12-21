@@ -57,7 +57,7 @@
     "lucide-react": "^0.561.0",
     "markdown-it": "^15.0.1",
     "nprogress": "^0.2.0",
-    "papaparse": "^5.5.3",
+    "papaparse": "^5.7.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "read-excel-file": "^9.3.10"
