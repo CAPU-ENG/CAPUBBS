@@ -756,6 +756,10 @@ button.seat-circle:active { background: var(--brand-soft); }
 
 .lobby-board .table-area {
   align-self: center;
+  /* Centre on the avatar circles, not on the seat boxes: each seat carries
+     an ID line and a note line below its circle (3px + 1rem + 3px + 0.875rem),
+     which would otherwise pull the card down by half that height. */
+  margin-bottom: calc(6px + 1rem + 0.875rem);
   justify-content: center;
   gap: 4px;
   min-height: 150px;
