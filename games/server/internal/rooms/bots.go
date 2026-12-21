@@ -203,6 +203,7 @@ func (r *Room) playBots(gen int) {
 	}
 	r.lastActive = time.Now()
 	r.settle()
+	r.noteActivity("")
 	r.save()
 	r.broadcast()
 }

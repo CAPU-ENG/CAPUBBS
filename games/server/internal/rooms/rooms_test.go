@@ -443,3 +443,87 @@ func TestNextTurnWaitsForEveryone(t *testing.T) {
 		t.Fatalf("phase %s turn %d", r.Game.Phase, r.Game.TurnIndex)
 	}
 }
+
+// shiftHostClock pretends the host's last action happened d ago.
+func shiftHostClock(m *Manager, code string, d time.Duration) {
+	r := roomOf(m, code)
+	r.mu.Lock()
+	r.hostSince = r.hostSince.Add(-d)
+	r.mu.Unlock()
+}
+
+func TestIdleHostClosesWaitingRoom(t *testing.T) {
+	m, st, code, users := setupRoom(t, 3)
+	sub, err := m.Subscribe(users[1], code)
+	must(t, err)
+
+	// Someone else acting does not keep the room alive for the host.
+	shiftHostClock(m, code, HostIdleLimit-time.Minute)
+	must(t, m.Sit(users[1], code, 7))
+	m.sweep(time.Now())
+	if roomOf(m, code) == nil {
+		t.Fatal("closed before the limit")
+	}
+	m.sweep(time.Now().Add(2 * time.Minute))
+	if roomOf(m, code) != nil {
+		t.Fatal("idle host kept the lobby open, even with a viewer connected")
+	}
+	var last []byte
+	for msg := range sub.C {
+		last = msg
+	}
+	if !strings.Contains(string(last), `"hostIdle"`) {
+		t.Fatalf("last message %s", last)
+	}
+	if _, ok := st.rooms[code]; ok || m.CurrentRoom(users[0]) != "" {
+		t.Fatal("room not fully removed")
+	}
+}
+
+func TestHostActivityAndHandoverRestartTheClock(t *testing.T) {
+	m, _, code, users := setupRoom(t, 3)
+
+	shiftHostClock(m, code, HostIdleLimit-time.Second)
+	must(t, m.Sit(users[0], code, 9)) // the host acts
+	m.sweep(time.Now().Add(time.Minute))
+	if roomOf(m, code) == nil {
+		t.Fatal("host action did not restart the clock")
+	}
+
+	shiftHostClock(m, code, HostIdleLimit-time.Second)
+	must(t, m.Transfer(users[0], code, users[1])) // a new host gets a full period
+	shiftHostClock(m, code, HostIdleLimit-time.Minute)
+	m.sweep(time.Now())
+	if roomOf(m, code) == nil {
+		t.Fatal("new host inherited the old host's idle time")
+	}
+}
+
+func TestIdleHostDoesNotEndARunningMatch(t *testing.T) {
+	m, _, code, users := setupRoom(t, 3)
+	must(t, m.Start(users[0], code))
+	shiftHostClock(m, code, 2*HostIdleLimit)
+	m.sweep(time.Now())
+	if roomOf(m, code) == nil {
+		t.Fatal("a match in progress was closed for host inactivity")
+	}
+}
+
+func TestFinishedRoomClockStartsAtTheResults(t *testing.T) {
+	m, _, code, users := setupRoom(t, 3)
+	must(t, m.Start(users[0], code))
+	shiftHostClock(m, code, 2*HostIdleLimit)
+	r := roomOf(m, code)
+	r.mu.Lock()
+	r.Status = StatusFinished // as when the last turn ends on a timer
+	r.noteActivity("")
+	r.mu.Unlock()
+	m.sweep(time.Now().Add(HostIdleLimit - time.Minute))
+	if roomOf(m, code) == nil {
+		t.Fatal("results screen inherited idle time from the match")
+	}
+	m.sweep(time.Now().Add(HostIdleLimit + time.Second))
+	if roomOf(m, code) != nil {
+		t.Fatal("results screen stayed open with an idle host")
+	}
+}

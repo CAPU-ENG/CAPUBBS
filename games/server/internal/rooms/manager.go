@@ -184,6 +184,7 @@ func (m *Manager) Create(user string) (string, error) {
 		CreatedAt:  now,
 		lastActive: now,
 	}
+	r.resetHostClock()
 	m.rooms[code] = r
 	m.userRoom[user] = code
 	m.mu.Unlock()
@@ -197,7 +198,9 @@ func (m *Manager) Create(user string) (string, error) {
 
 // do runs fn on a room under its lock, then settles clocks, saves and
 // broadcasts.
-func (m *Manager) do(code string, fn func(r *Room) error) error {
+// do runs one request by user against a room, then settles, saves and
+// broadcasts it.
+func (m *Manager) do(user, code string, fn func(r *Room) error) error {
 	r := m.room(code)
 	if r == nil {
 		return errNoRoom
@@ -216,6 +219,7 @@ func (m *Manager) do(code string, fn func(r *Room) error) error {
 	r.lastActive = time.Now()
 	r.applyAutoSettings()
 	r.settle()
+	r.noteActivity(user)
 	r.save()
 	r.broadcast()
 	return nil
@@ -230,7 +234,7 @@ func (m *Manager) Join(user, code string) error {
 		return err
 	}
 	avatar := m.avatar(user)
-	err := m.do(code, func(r *Room) error { return r.join(user, avatar) })
+	err := m.do(user, code, func(r *Room) error { return r.join(user, avatar) })
 	if err != nil {
 		m.release(user, code)
 	}
@@ -238,11 +242,11 @@ func (m *Manager) Join(user, code string) error {
 }
 
 func (m *Manager) Leave(user, code string) error {
-	return m.do(code, func(r *Room) error { return r.leave(user) })
+	return m.do(user, code, func(r *Room) error { return r.leave(user) })
 }
 
 func (m *Manager) Dissolve(user, code string) error {
-	return m.do(code, func(r *Room) error {
+	return m.do(user, code, func(r *Room) error {
 		if r.Host != user {
 			return errNotHost
 		}
@@ -252,7 +256,7 @@ func (m *Manager) Dissolve(user, code string) error {
 }
 
 func (m *Manager) Transfer(user, code, to string) error {
-	return m.do(code, func(r *Room) error {
+	return m.do(user, code, func(r *Room) error {
 		if r.Host != user {
 			return errNotHost
 		}
@@ -269,7 +273,7 @@ func (m *Manager) Transfer(user, code, to string) error {
 }
 
 func (m *Manager) UpdateSettings(user, code string, s dixit.Settings) error {
-	return m.do(code, func(r *Room) error {
+	return m.do(user, code, func(r *Room) error {
 		if r.Host != user {
 			return errNotHost
 		}
@@ -289,50 +293,50 @@ func (m *Manager) UpdateSettings(user, code string, s dixit.Settings) error {
 }
 
 func (m *Manager) AddBot(user, code string) error {
-	return m.do(code, func(r *Room) error { return r.addBot(user) })
+	return m.do(user, code, func(r *Room) error { return r.addBot(user) })
 }
 
 func (m *Manager) RemoveBot(user, code, name string) error {
-	return m.do(code, func(r *Room) error { return r.removeBot(user, name) })
+	return m.do(user, code, func(r *Room) error { return r.removeBot(user, name) })
 }
 
 // Sit moves a player to a free place at the table.
 func (m *Manager) Sit(user, code string, slot int) error {
-	return m.do(code, func(r *Room) error { return r.sit(user, slot) })
+	return m.do(user, code, func(r *Room) error { return r.sit(user, slot) })
 }
 
 func (m *Manager) Start(user, code string) error {
-	return m.do(code, func(r *Room) error { return r.start(user) })
+	return m.do(user, code, func(r *Room) error { return r.start(user) })
 }
 
 func (m *Manager) Story(user, code, card, clue string) error {
-	return m.do(code, func(r *Room) error {
+	return m.do(user, code, func(r *Room) error {
 		return r.act(user, func(g *dixit.Game, seat int) error { return g.Story(seat, card, clue) })
 	})
 }
 
 func (m *Manager) Submit(user, code string, cardIDs []string) error {
-	return m.do(code, func(r *Room) error {
+	return m.do(user, code, func(r *Room) error {
 		return r.act(user, func(g *dixit.Game, seat int) error { return g.Submit(seat, cardIDs) })
 	})
 }
 
 func (m *Manager) Vote(user, code string, cardIDs []string) error {
-	return m.do(code, func(r *Room) error {
+	return m.do(user, code, func(r *Room) error {
 		return r.act(user, func(g *dixit.Game, seat int) error { return g.Vote(seat, cardIDs) })
 	})
 }
 
 // Next marks a player ready for the next turn; it starts once everyone is.
 func (m *Manager) Next(user, code string) error {
-	return m.do(code, func(r *Room) error {
+	return m.do(user, code, func(r *Room) error {
 		return r.act(user, func(g *dixit.Game, seat int) error { return g.ReadyNext(seat) })
 	})
 }
 
 // Reset returns a finished room to the lobby (host only).
 func (m *Manager) Reset(user, code string) error {
-	return m.do(code, func(r *Room) error {
+	return m.do(user, code, func(r *Room) error {
 		if r.Host != user {
 			return errNotHost
 		}
@@ -422,9 +426,10 @@ func (m *Manager) Restore(rows []store.RoomRow) {
 	}
 }
 
-// RunJanitor dissolves rooms nobody has had open for the idle period.
+// RunJanitor closes rooms nobody has had open for the idle period, and
+// waiting rooms whose host has done nothing for HostIdleLimit.
 func (m *Manager) RunJanitor(ctx context.Context) {
-	t := time.NewTicker(time.Minute)
+	t := time.NewTicker(15 * time.Second)
 	defer t.Stop()
 	for {
 		select {
@@ -432,20 +437,27 @@ func (m *Manager) RunJanitor(ctx context.Context) {
 			return
 		case <-t.C:
 		}
-		m.mu.Lock()
-		rooms := make([]*Room, 0, len(m.rooms))
-		for _, r := range m.rooms {
-			rooms = append(rooms, r)
+		m.sweep(time.Now())
+	}
+}
+
+func (m *Manager) sweep(now time.Time) {
+	m.mu.Lock()
+	rooms := make([]*Room, 0, len(m.rooms))
+	for _, r := range m.rooms {
+		rooms = append(rooms, r)
+	}
+	m.mu.Unlock()
+	for _, r := range rooms {
+		r.mu.Lock()
+		switch {
+		case r.dissolved:
+		case r.hostIdle(now):
+			r.dissolve("hostIdle")
+		case len(r.subs) == 0 && now.Sub(r.lastActive) > m.idle:
+			r.dissolve("idle")
 		}
-		m.mu.Unlock()
-		now := time.Now()
-		for _, r := range rooms {
-			r.mu.Lock()
-			if !r.dissolved && len(r.subs) == 0 && now.Sub(r.lastActive) > m.idle {
-				r.dissolve("idle")
-			}
-			r.mu.Unlock()
-		}
+		r.mu.Unlock()
 	}
 }
 

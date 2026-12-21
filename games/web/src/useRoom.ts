@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, roomSocketUrl, type RoomView } from './api';
 
-export type GoneReason = 'dissolved' | 'left' | 'idle' | 'empty' | 'missing';
+export type GoneReason = 'dissolved' | 'left' | 'idle' | 'hostIdle' | 'empty' | 'missing';
 
 interface RoomState {
   view: RoomView | null;

@@ -15,6 +15,7 @@ const goneText: Record<GoneReason, string> = {
   dissolved: '房间已解散',
   left: '你已退出房间',
   idle: '房间已关闭',
+  hostIdle: '房主 10 分钟未操作，房间已解散',
   empty: '房间已关闭',
   missing: '房间不存在',
 };

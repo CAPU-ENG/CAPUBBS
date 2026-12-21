@@ -79,6 +79,11 @@ type Room struct {
 	timerGen   int
 	subs       map[*Sub]struct{}
 	lastActive time.Time
+	// Host-idle clock: restarted when the host acts, the host changes or the
+	// room enters a new status. Lobby and finished rooms close once it runs out.
+	hostSince  time.Time
+	idleHost   string
+	idleStatus Status
 	dissolved  bool
 }
 
@@ -376,6 +381,31 @@ func (r *Room) stopTimer() {
 	r.stopBotTimer()
 }
 
+// HostIdleLimit is how long a room may wait in the lobby or on the results
+// screen without the host doing anything.
+var HostIdleLimit = 10 * time.Minute
+
+func (r *Room) resetHostClock() {
+	r.hostSince = time.Now()
+	r.idleHost, r.idleStatus = r.Host, r.Status
+}
+
+// noteActivity restarts the host-idle clock when the host was the actor, or
+// when the host or the room status changed since the clock last started.
+func (r *Room) noteActivity(actor string) {
+	if (actor != "" && actor == r.Host) || r.Host != r.idleHost || r.Status != r.idleStatus {
+		r.resetHostClock()
+	}
+}
+
+// hostIdle reports whether a waiting room has run out of host-idle time.
+func (r *Room) hostIdle(now time.Time) bool {
+	if r.Status != StatusLobby && r.Status != StatusFinished {
+		return false
+	}
+	return now.Sub(r.hostSince) >= HostIdleLimit
+}
+
 func (r *Room) armTimer() {
 	r.stopTimer()
 	gen := r.timerGen
@@ -400,6 +430,7 @@ func (r *Room) onTimeout(gen int) {
 		g.NextTurn(r.rng)
 	}
 	r.settle()
+	r.noteActivity("")
 	r.save()
 	r.broadcast()
 }
@@ -557,6 +588,7 @@ func fromSnapshot(m *Manager, s snapshot) *Room {
 		remaining:  time.Duration(s.RemainingM) * time.Millisecond,
 		lastActive: time.Now(),
 	}
+	r.resetHostClock()
 	// Rooms saved before seating existed keep their join order.
 	if r.seatedPlayers() == nil {
 		for _, mem := range r.Members {
