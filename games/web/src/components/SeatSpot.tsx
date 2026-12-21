@@ -6,9 +6,11 @@ interface Props {
   match: MatchView | null;
   canSit: boolean;
   onSit: (slot: number) => void;
+  /** Called when a taken seat is tapped; the page decides what that means. */
+  onPick?: (slot: SlotView) => void;
 }
 
-export default function SeatSpot({ slot, match, canSit, onSit }: Props) {
+export default function SeatSpot({ slot, match, canSit, onSit, onPick }: Props) {
   const place = slot.slot + 1;
 
   if (!slot.username) {
@@ -42,7 +44,11 @@ export default function SeatSpot({ slot, match, canSit, onSit }: Props) {
   const away = seat?.left || (!slot.online && !slot.bot);
 
   return (
-    <div className={`seat-spot taken${storyteller ? ' storyteller' : ''}${away ? ' away' : ''}${slot.you ? ' you' : ''}`}>
+    <button
+      type="button"
+      className={`seat-spot taken${storyteller ? ' storyteller' : ''}${away ? ' away' : ''}${slot.you ? ' you' : ''}`}
+      onClick={() => onPick?.(slot)}
+    >
       <span className="seat-circle">
         <Avatar username={slot.username} avatar={slot.avatar} bot={slot.bot} size={46} />
         {slot.host && <span className="seat-host" title="房主">房</span>}
@@ -54,6 +60,6 @@ export default function SeatSpot({ slot, match, canSit, onSit }: Props) {
       </span>
       <span className="seat-id">{slot.username}</span>
       {away && <span className="seat-away">{seat?.left ? '已退出' : '离线'}</span>}
-    </div>
+    </button>
   );
 }

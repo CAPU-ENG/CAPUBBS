@@ -1,37 +1,14 @@
 import type { ReactNode } from 'react';
 
 /**
- * tableRows lays the played cards out in centred rows, so the table reads the
- * same way it would in front of you.
+ * tableRows lays the played cards out two to a row so each one is big enough
+ * to study; with an odd count the single card leads on the first row.
  */
 export function tableRows(count: number): number[] {
-  switch (count) {
-    case 1:
-      return [1];
-    case 2:
-      return [2];
-    case 3:
-      return [1, 2];
-    case 4:
-      return [2, 2];
-    case 5:
-      return [2, 3];
-    case 6:
-      return [3, 3];
-    case 7:
-      return [2, 3, 2];
-    case 8:
-      return [3, 2, 3];
-    case 9:
-      return [3, 3, 3];
-    case 10:
-      return [3, 4, 3];
-    default: {
-      const rows: number[] = [];
-      for (let left = count; left > 0; left -= 4) rows.push(Math.min(4, left));
-      return rows;
-    }
-  }
+  if (count <= 0) return [];
+  const rows: number[] = count % 2 === 1 ? [1] : [];
+  for (let left = count - (count % 2); left > 0; left -= 2) rows.push(2);
+  return rows;
 }
 
 export function splitRows<T>(items: T[]): T[][] {

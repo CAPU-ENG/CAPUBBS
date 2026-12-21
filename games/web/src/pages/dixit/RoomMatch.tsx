@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Card, MatchView, RoomView, TableView } from '../../api';
+import type { Card, MatchView, RoomView, SlotView, TableView } from '../../api';
 import CardPeek from '../../components/CardPeek';
 import SeatSpot from '../../components/SeatSpot';
 import TableLayout from '../../components/TableCards';
@@ -15,11 +15,12 @@ interface Props {
   run: RunAction;
   busy: boolean;
   clockOffset: number;
+  onPick: (slot: SlotView) => void;
 }
 
 const phaseText: Record<string, string> = { story: '说书', submit: '仿写', vote: '提名', reveal: '揭晓' };
 
-export default function RoomMatch({ view, match, run, busy, clockOffset }: Props) {
+export default function RoomMatch({ view, match, run, busy, clockOffset, onPick }: Props) {
   const seat = view.you.seat;
   const isPlayer = seat >= 0 && view.you.role === 'player';
   const isStoryteller = isPlayer && seat === match.storyteller;
@@ -34,6 +35,7 @@ export default function RoomMatch({ view, match, run, busy, clockOffset }: Props
   const overTable = useRef(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const tableRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setStaged([]);
@@ -82,8 +84,10 @@ export default function RoomMatch({ view, match, run, busy, clockOffset }: Props
       setDrag({ dx: 0, dy: 0, over: false });
     },
     onDragMove: (dx, dy, event) => {
+      // The table may scroll past the hand; only its visible part counts.
       const rect = tableRef.current?.getBoundingClientRect();
-      overTable.current = Boolean(rect && event.clientY < rect.bottom);
+      const view = scrollRef.current?.getBoundingClientRect();
+      overTable.current = Boolean(rect && view && event.clientY < Math.min(rect.bottom, view.bottom));
       setDrag({ dx, dy, over: overTable.current });
     },
     onDragEnd: (id) => {
@@ -175,21 +179,23 @@ export default function RoomMatch({ view, match, run, busy, clockOffset }: Props
 
   return (
     <>
-      <section className="match-head">
-        <div className="match-progress">
+      <section className={`phase-banner phase-${match.phase}${match.paused ? ' paused' : ''}`}>
+        <Hourglass running={!match.paused && secondsLeft > 0} />
+        <span className="phase-name">{match.paused ? '已暂停' : phaseText[match.phase] ?? ''}</span>
+        {secondsLeft > 0 && (
+          <span className={`phase-time${secondsLeft <= 10 && !match.paused ? ' urgent' : ''}`}>剩余 {secondsLeft} 秒</span>
+        )}
+        <span className="phase-progress">
           第 {match.round}/{match.totalRounds} 轮 · {Math.min(match.turnIndex + 1, match.totalTurns)}/{match.totalTurns}
-        </div>
-        <span className={`phase-pill phase-${match.phase}${match.paused ? ' paused' : ''}`}>
-          {phaseText[match.phase] ?? ''}
-          {secondsLeft > 0 && <span className={`timer${secondsLeft <= 10 && !match.paused ? ' urgent' : ''}`}>{secondsLeft}s</span>}
         </span>
         <button className="link-btn" onClick={() => setHistoryOpen(true)}>记录</button>
       </section>
 
+      <div className="board-scroll" ref={scrollRef}>
       <section className="board">
         <div className="seat-column">
           {left.map((slot) => (
-            <SeatSpot key={slot.slot} slot={slot} match={match} canSit={false} onSit={() => undefined} />
+            <SeatSpot key={slot.slot} slot={slot} match={match} canSit={false} onSit={() => undefined} onPick={onPick} />
           ))}
         </div>
 
@@ -252,12 +258,13 @@ export default function RoomMatch({ view, match, run, busy, clockOffset }: Props
 
         <div className="seat-column">
           {right.map((slot) => (
-            <SeatSpot key={slot.slot} slot={slot} match={match} canSit={false} onSit={() => undefined} />
+            <SeatSpot key={slot.slot} slot={slot} match={match} canSit={false} onSit={() => undefined} onPick={onPick} />
           ))}
         </div>
       </section>
+      </div>
 
-      <div className="sticky-action">
+      <div className="match-action">
         {canStage && (
           <button
             className="btn primary wide"
@@ -283,11 +290,12 @@ export default function RoomMatch({ view, match, run, busy, clockOffset }: Props
       </div>
 
       {isPlayer && hand.length > 0 && (
-        <section className={`hand-fan${canStage ? ' active' : ''}`} style={{ '--hand-count': hand.length } as React.CSSProperties}>
+        <section className={`hand-fan${canStage ? ' active' : ''}${handPeek.peekId ? ' peeking' : ''}`} style={{ '--hand-count': hand.length } as React.CSSProperties}>
           {hand.map((card, index) => {
             const mid = (hand.length - 1) / 2;
             const offset = index - mid;
             const dragging = handPeek.dragId === card.id;
+            const raised = handPeek.peekId === card.id;
             const style = {
               '--i': index,
               '--angle': `${offset * Math.min(7, 44 / hand.length)}deg`,
@@ -297,7 +305,7 @@ export default function RoomMatch({ view, match, run, busy, clockOffset }: Props
             return (
               <button
                 key={card.id}
-                className={`card-tile fan-card${dragging ? ' dragging' : ''}`}
+                className={`card-tile fan-card${dragging ? ' dragging' : ''}${raised ? ' raised' : ''}`}
                 style={style}
                 {...handPeek.bind(card.id)}
               >
@@ -339,8 +347,25 @@ export default function RoomMatch({ view, match, run, busy, clockOffset }: Props
         </div>
       )}
 
-      {peekCard && <CardPeek card={peekCard} caption={peekCaption} />}
+      {peekCard && <CardPeek card={peekCard} caption={peekCaption} overHand={Boolean(handPeek.peekId)} />}
       {historyOpen && <HistorySheet match={match} onClose={() => setHistoryOpen(false)} />}
     </>
+  );
+}
+
+// Hourglass turns over and over while the clock is running.
+function Hourglass({ running }: { running: boolean }) {
+  return (
+    <svg className={`hourglass${running ? ' running' : ''}`} viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+      <path d="M6 3h12M6 21h12" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+      <path
+        d="M7 3c0 4.5 3.5 6 5 9-1.5 3-5 4.5-5 9h10c0-4.5-3.5-6-5-9 1.5-3 5-4.5 5-9"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinejoin="round"
+      />
+      <path d="M9.2 19.6h5.6L12 16.4z" fill="currentColor" />
+    </svg>
   );
 }

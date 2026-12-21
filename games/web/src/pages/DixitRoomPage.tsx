@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, type Me } from '../api';
+import { api, type Me, type SlotView } from '../api';
 import { navigate, roomPath } from '../router';
 import { useRoom, type GoneReason } from '../useRoom';
 import TopBar from '../components/TopBar';
@@ -40,6 +40,7 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [rankingOpen, setRankingOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
     if (!toast) return;
@@ -133,14 +134,29 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
       action: () => void run('dissolve'),
     });
 
+  // Your own avatar opens the room menu; as host, another player's avatar
+  // offers the host role. Anything else does nothing.
+  const pickSeat = (slot: SlotView) => {
+    if (!slot.username) return;
+    if (slot.you) {
+      setMenuOpen(true);
+      return;
+    }
+    if (isHost && !slot.bot) {
+      const to = slot.username;
+      setConfirm({ message: `将房主转让给 ${to}？`, label: '转让', action: () => void run('transfer', { to }) });
+    }
+  };
+  const seated = view.you.slot >= 0;
+
   return (
     <main className={`page room-page status-${view.status}`}>
       <TopBar
         title="纸言片语"
         back="/games/dixit"
+        live={connected}
         right={
           <span className="topbar-actions">
-            <span className={`conn-dot${connected ? ' on' : ''}`} title={connected ? '已连接' : '连接中'} />
             {view.match && (
               <button className="icon-btn" aria-label="比分" onClick={() => setRankingOpen(true)}>
                 <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -164,18 +180,17 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
           view={view}
           run={run}
           busy={busy}
-          setConfirm={setConfirm}
           onInvite={() => void copyInvite()}
-          onLeave={leave}
-          onDissolve={dissolve}
+          onPick={pickSeat}
         />
       )}
       {view.status === 'playing' && view.match && (
-        <RoomMatch view={view} match={view.match} run={run} busy={busy} clockOffset={clockOffset} />
+        <RoomMatch view={view} match={view.match} run={run} busy={busy} clockOffset={clockOffset} onPick={pickSeat} />
       )}
       {view.status === 'finished' && view.match && <RoomFinished view={view} match={view.match} run={run} busy={busy} />}
 
-      {view.status !== 'lobby' && (
+      {/* Seated players leave from their avatar menu; others need a way out too. */}
+      {(view.status === 'finished' || !seated) && (
         <footer className="room-footer">
           <button className="btn" onClick={leave}>退出房间</button>
           {isHost && <button className="btn danger-outline" onClick={dissolve}>解散房间</button>}
@@ -193,6 +208,33 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
             setConfirm(null);
           }}
         />
+      )}
+      {menuOpen && (
+        <div className="overlay sheet-overlay" onClick={() => setMenuOpen(false)}>
+          <section className="sheet action-sheet" role="dialog" aria-modal="true" aria-label="房间" onClick={(e) => e.stopPropagation()}>
+            <button
+              className="sheet-action"
+              onClick={() => {
+                setMenuOpen(false);
+                leave();
+              }}
+            >
+              退出房间
+            </button>
+            {isHost && (
+              <button
+                className="sheet-action danger"
+                onClick={() => {
+                  setMenuOpen(false);
+                  dissolve();
+                }}
+              >
+                解散房间
+              </button>
+            )}
+            <button className="sheet-action cancel" onClick={() => setMenuOpen(false)}>取消</button>
+          </section>
+        </div>
       )}
       {rulesOpen && <RulesSheet onClose={() => setRulesOpen(false)} />}
       {rankingOpen && view.match && (

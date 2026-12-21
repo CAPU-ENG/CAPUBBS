@@ -3,8 +3,6 @@ export interface RuleSection {
   items: string[];
 }
 
-export const DIXIT_SUMMARY = '轮流当说书人，用一句话形容自己的牌。说得太明白，人人都猜中；说得太玄，没人猜中——两种都不得分。';
-
 export const DIXIT_RULES: RuleSection[] = [
   {
     title: '这是什么游戏',

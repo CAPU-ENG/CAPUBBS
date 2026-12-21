@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 
 const LONG_PRESS_MS = 300;
 const MOVE_TOLERANCE = 12;
@@ -43,18 +43,29 @@ export function usePeek(options: PeekOptions = {}) {
   }, []);
 
   // cardAt finds the card under the finger, preferring a direct hit and
-  // otherwise the nearest centre on the same row.
+  // otherwise the card whose edge is closest, so it works for a fanned row
+  // and for a grid alike.
   const cardAt = useCallback((x: number, y: number) => {
     let nearest: { id: string; distance: number } | null = null;
     for (const [id, element] of elements.current) {
       const rect = element.getBoundingClientRect();
       if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) return id;
-      const dx = x - (rect.left + rect.width / 2);
-      const dy = Math.max(0, Math.abs(y - (rect.top + rect.height / 2)) - rect.height / 2);
+      const dx = Math.max(rect.left - x, 0, x - rect.right);
+      const dy = Math.max(rect.top - y, 0, y - rect.bottom);
       const distance = Math.hypot(dx, dy);
       if (!nearest || distance < nearest.distance) nearest = { id, distance };
     }
     return nearest && nearest.distance < 160 ? nearest.id : null;
+  }, []);
+
+  // Once a card is enlarged or picked up, the page must not scroll under the
+  // finger; touch-action cannot change mid-gesture, so cancel touchmove.
+  useEffect(() => {
+    const block = (event: TouchEvent) => {
+      if (press.current && press.current.mode !== 'pending') event.preventDefault();
+    };
+    document.addEventListener('touchmove', block, { passive: false });
+    return () => document.removeEventListener('touchmove', block);
   }, []);
 
   const clear = useCallback(() => {

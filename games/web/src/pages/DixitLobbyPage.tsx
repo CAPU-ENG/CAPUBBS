@@ -2,11 +2,11 @@ import { useState, type FormEvent } from 'react';
 import { api, type Me } from '../api';
 import { navigate, roomPath } from '../router';
 import TopBar from '../components/TopBar';
-import { DIXIT_RULES, DIXIT_SUMMARY } from '../rules';
+import { DIXIT_RULES } from '../rules';
 import { useGameInfo } from '../useGameInfo';
 
 export default function DixitLobbyPage({ me }: { me: Me }) {
-  const { asset, info } = useGameInfo();
+  const { asset } = useGameInfo();
   const [joining, setJoining] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -25,22 +25,17 @@ export default function DixitLobbyPage({ me }: { me: Me }) {
   };
 
   const banner = asset('banner');
-  const logo = asset('logo');
 
   return (
     <main className="page lobby-page">
-      {/* The banner grows into the bar itself, so the account chip never moves. */}
-      <section className="banner immersive">
-        {banner && <img className="banner-art" src={banner} alt="" draggable={false} />}
-        <TopBar back="/games/" immersive />
-        <div className="banner-text">
-          {logo ? <img className="banner-logo" src={logo} alt="纸言片语" /> : <span className="banner-name">纸言片语</span>}
-          <span className="banner-meta">{info ? `${info.minPlayers}–${info.maxPlayers} 人` : ''}</span>
-        </div>
+      {/* The artwork sits behind the bar and fades into the page. */}
+      <section className="hero-banner">
+        {banner && <img className="hero-banner-art" src={banner} alt="" draggable={false} />}
+        <span className="hero-banner-fade" aria-hidden="true" />
+        <TopBar title="纸言片语" back="/games/" immersive />
       </section>
 
       <section className="lobby-panel">
-        <p className="lobby-summary">{DIXIT_SUMMARY}</p>
         {me.room ? (
           <button className="btn primary wide" onClick={() => navigate(roomPath(me.room!.code))}>
             返回房间 {me.room.code}

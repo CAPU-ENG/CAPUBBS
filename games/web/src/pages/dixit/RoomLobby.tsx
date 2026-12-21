@@ -1,20 +1,18 @@
-import type { RoomView, Settings } from '../../api';
+import type { RoomView, Settings, SlotView } from '../../api';
 import Avatar from '../../components/Avatar';
 import SeatSpot from '../../components/SeatSpot';
 import Stepper, { Toggle } from '../../components/Stepper';
-import type { Confirm, RunAction } from '../DixitRoomPage';
+import type { RunAction } from '../DixitRoomPage';
 
 interface Props {
   view: RoomView;
   run: RunAction;
   busy: boolean;
-  setConfirm: (c: Confirm) => void;
   onInvite: () => void;
-  onLeave: () => void;
-  onDissolve: () => void;
+  onPick: (slot: SlotView) => void;
 }
 
-export default function RoomLobby({ view, run, busy, setConfirm, onInvite, onLeave, onDissolve }: Props) {
+export default function RoomLobby({ view, run, busy, onInvite, onPick }: Props) {
   const isHost = view.host === view.you.username;
   const seated = view.slots.filter((s) => s.username);
   const spectators = view.members.filter((m) => m.role === 'spectator');
@@ -24,15 +22,12 @@ export default function RoomLobby({ view, run, busy, setConfirm, onInvite, onLea
   const canStart = seated.length >= view.minPlayers && deckNeeded <= view.deckSize;
   const canSit = view.you.role !== 'spectator' || seated.length < view.maxPlayers;
 
-  const transfer = (to: string) =>
-    setConfirm({ message: `将房主转让给 ${to}？`, label: '转让', action: () => void run('transfer', { to }) });
-
   return (
     <>
       <section className="board lobby-board">
         <div className="seat-column">
           {view.slots.slice(0, 5).map((slot) => (
-            <SeatSpot key={slot.slot} slot={slot} match={null} canSit={canSit} onSit={(n) => void run('sit', { slot: n })} />
+            <SeatSpot key={slot.slot} slot={slot} match={null} canSit={canSit} onSit={(n) => void run('sit', { slot: n })} onPick={onPick} />
           ))}
         </div>
         <div className="table-area lobby-table">
@@ -42,7 +37,7 @@ export default function RoomLobby({ view, run, busy, setConfirm, onInvite, onLea
         </div>
         <div className="seat-column">
           {view.slots.slice(5, 10).map((slot) => (
-            <SeatSpot key={slot.slot} slot={slot} match={null} canSit={canSit} onSit={(n) => void run('sit', { slot: n })} />
+            <SeatSpot key={slot.slot} slot={slot} match={null} canSit={canSit} onSit={(n) => void run('sit', { slot: n })} onPick={onPick} />
           ))}
         </div>
       </section>
@@ -64,23 +59,6 @@ export default function RoomLobby({ view, run, busy, setConfirm, onInvite, onLea
             </button>
           )}
         </div>
-      )}
-
-      {isHost && seated.some((slot) => !slot.bot && !slot.you) && (
-        <section className="panel">
-          <h2 className="panel-title">房主</h2>
-          <ul className="member-list">
-            {seated
-              .filter((slot) => !slot.bot && !slot.you)
-              .map((slot) => (
-                <li key={slot.username} className="member">
-                  <Avatar username={slot.username!} avatar={slot.avatar} size={30} />
-                  <span className="member-name">{slot.username}</span>
-                  <button className="link-btn" onClick={() => transfer(slot.username!)}>转让</button>
-                </li>
-              ))}
-          </ul>
-        </section>
       )}
 
       {spectators.length > 0 && (
@@ -108,11 +86,6 @@ export default function RoomLobby({ view, run, busy, setConfirm, onInvite, onLea
         <Stepper label="提名时限" value={s.voteSeconds} min={15} max={600} step={15} unit="秒" disabled={!isHost} onChange={(v) => update({ voteSeconds: v })} />
         <Stepper label="揭晓时长" value={s.revealSeconds} min={5} max={120} step={5} unit="秒" disabled={!isHost} onChange={(v) => update({ revealSeconds: v })} />
       </section>
-
-      <div className="button-row leave-row">
-        <button className="btn" onClick={onLeave}>退出房间</button>
-        {isHost && <button className="btn danger-outline" onClick={onDissolve}>解散房间</button>}
-      </div>
 
       {isHost && (
         <div className="sticky-action">
