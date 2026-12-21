@@ -23,12 +23,13 @@ COPY server/ ./
 RUN go test ./... && go build -trimpath -ldflags="-s -w" -o /out/games ./cmd/games
 
 FROM ${RUNTIME_IMAGE}
-RUN apk add --no-cache ca-certificates tzdata && adduser -D -H -u 10001 games
+# Alpine already ships a 'games' account (uid 35); run as a dedicated one.
+RUN apk add --no-cache ca-certificates tzdata && adduser -D -H -u 10001 gamesvc
 WORKDIR /app
 COPY --from=server /out/games /app/games
 COPY --from=web /src/web/dist /app/web
 ENV GAMES_ADDR=:8090 GAMES_WEB_DIR=/app/web TZ=Asia/Shanghai
-USER games
+USER gamesvc
 EXPOSE 8090
 HEALTHCHECK --interval=30s --timeout=3s CMD wget -qO- http://127.0.0.1:8090/healthz || exit 1
 ENTRYPOINT ["/app/games"]
