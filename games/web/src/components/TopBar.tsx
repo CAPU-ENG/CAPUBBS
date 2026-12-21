@@ -11,11 +11,13 @@ interface Props {
   /** Connection state shown as a breathing dot left of the account name. */
   live?: boolean;
   className?: string;
+  /** Hides the account name; the connection dot then follows the title. */
+  hideUser?: boolean;
 }
 
 // TopBar keeps the account chip in the same place on every screen, so moving
 // between them never shifts it.
-export default function TopBar({ title, back, right, immersive, live, className }: Props) {
+export default function TopBar({ title, back, right, immersive, live, className, hideUser }: Props) {
   const { me, signOut } = useSession();
 
   return (
@@ -27,10 +29,15 @@ export default function TopBar({ title, back, right, immersive, live, className 
           </svg>
         </button>
       )}
-      <h1 className="topbar-title">{title}</h1>
+      <h1 className="topbar-title">
+        {title}
+        {hideUser && live !== undefined && (
+          <span className={`conn-dot${live ? ' on' : ''}`} title={live ? '已连接' : '连接中'} aria-hidden="true" />
+        )}
+      </h1>
       <div className="topbar-right">
         {right}
-        {me?.username && (
+        {me?.username && !hideUser && (
           <button className="user-chip" onClick={signOut} title="退出登录">
             {live !== undefined && (
               <span className={`conn-dot${live ? ' on' : ''}`} title={live ? '已连接' : '连接中'} aria-hidden="true" />

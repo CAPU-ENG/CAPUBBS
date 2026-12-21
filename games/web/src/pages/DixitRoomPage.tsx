@@ -154,11 +154,12 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
   const tone = view.status === 'playing' && view.match ? `tone tone-${view.match.paused ? 'paused' : view.match.phase}` : undefined;
 
   return (
-    <main className={`page room-page status-${view.status}`}>
+    <main className={`page room-page status-${view.status}${tone ? ` ${tone}` : ''}`}>
       <TopBar
         title="纸言片语"
         back="/games/dixit"
         live={connected}
+        hideUser
         className={tone}
         right={
           <span className="topbar-actions">

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Card, MatchView, RoomView, SlotView, TableView } from '../../api';
 import CardPeek from '../../components/CardPeek';
 import SeatSpot from '../../components/SeatSpot';
@@ -181,6 +181,7 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
   ];
   const fit = useTableFit(cardsRef, showTable ? match.table.length : early.length);
 
+  const tellerSlot = view.slots.find((slot) => slot.seat === match.storyteller)?.slot ?? -1;
   const left = view.slots.slice(0, 5);
   const right = view.slots.slice(5, 10);
 
@@ -199,6 +200,7 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
       </section>
 
       <div className="board-scroll" ref={scrollRef}>
+      <TellerDrop host={scrollRef} slot={tellerSlot} tick={phaseKey} />
       <section className="board">
         <div className="seat-column">
           {left.map((slot) => (
@@ -209,7 +211,6 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
         {/* The whole middle is the table: no surface, no drop slot. */}
         <div className={`table-area${drag?.over ? ' drop' : ''}`} ref={tableRef}>
           <div className={`clue-plate${match.clue ? '' : ' empty'}`}>
-            <span className="clue-teller">{place(match.storyteller)} 号位 · {storyteller.username}</span>
             <p className="clue-words">{match.clue ? `「${match.clue}」` : '正在构思描述'}</p>
             {match.phase === 'reveal' && match.outcome && outcomeText[match.outcome] && (
               <span className={`outcome outcome-${match.outcome}`}>{outcomeText[match.outcome]}</span>
@@ -258,7 +259,7 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
           </div>
 
           {waiting && <p className={`status-line${match.paused ? ' paused' : ''}`}>{waiting}</p>}
-          {canStage && stagedCards.length === 0 && <p className="status-line hint">把手牌拖到中间</p>}
+          {canStage && stagedCards.length === 0 && <p className="status-line hint">把手牌拖到中间，可以长按查看大图</p>}
         </div>
 
         <div className="seat-column">
@@ -353,6 +354,64 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
       )}
 
       {peekCard && <CardPeek card={peekCard} caption={peekCaption} overHand={Boolean(handPeek.peekId)} />}
+    </>
+  );
+}
+
+interface DropPlace {
+  side: 'left' | 'right';
+  top: number;
+  reach: number;
+}
+
+// TellerDrop is the phase-coloured droplet behind the storyteller's avatar.
+// It clings to the screen edge on that player's side; when the storyteller
+// changes it slides along the edge, or retracts into one edge and grows out
+// of the other.
+function TellerDrop({ host, slot, tick }: { host: React.RefObject<HTMLDivElement | null>; slot: number; tick: string }) {
+  const [place, setPlace] = useState<DropPlace | null>(null);
+  const last = useRef<Record<'left' | 'right', DropPlace | null>>({ left: null, right: null });
+
+  useLayoutEffect(() => {
+    const box = host.current;
+    if (!box) return;
+    const measure = () => {
+      const circle = box.querySelector<HTMLElement>(`[data-slot="${slot}"] .seat-circle`);
+      if (!circle) {
+        setPlace(null);
+        return;
+      }
+      const outer = box.getBoundingClientRect();
+      const rect = circle.getBoundingClientRect();
+      const side = slot < 5 ? 'left' : 'right';
+      const centerX = rect.left + rect.width / 2 - outer.left;
+      const top = rect.top + rect.height / 2 - outer.top;
+      const reach = side === 'left' ? centerX : outer.width - centerX;
+      setPlace({ side, top, reach });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [host, slot, tick]);
+
+  if (place) last.current[place.side] = place;
+
+  return (
+    <>
+      {(['left', 'right'] as const).map((side) => {
+        const at = last.current[side];
+        if (!at) return null;
+        const active = place?.side === side;
+        return (
+          <span
+            key={side}
+            className={`teller-drop ${side}${active ? ' on' : ''}`}
+            style={{ '--drop-top': `${at.top}px`, '--drop-reach': `${at.reach}px` } as React.CSSProperties}
+            aria-hidden="true"
+          />
+        );
+      })}
     </>
   );
 }
