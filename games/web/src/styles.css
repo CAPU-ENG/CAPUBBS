@@ -540,6 +540,9 @@ h1, h2, h3, p { margin: 0; }
 .board-scroll .board { height: 100%; align-items: stretch; padding: 8px 0; }
 .board-scroll .seat-column { position: relative; z-index: 1; justify-content: space-between; gap: 14px; padding: 26px 0 4px; }
 .board-scroll .table-area { position: relative; z-index: 1; }
+/* In a match every ID sits below the storyteller droplet's head
+   (head radius 36px vs. avatar radius 23px), so the droplet never covers it. */
+.board-scroll .seat-id { margin-top: 13px; }
 
 /* Storyteller droplet: one curve that leaves the screen edge at the top,
    swells into a head around the avatar and returns at the bottom. */
@@ -828,25 +831,40 @@ button.seat-circle:active { background: var(--brand-soft); }
 
 /* Enlarged card under a held finger */
 .peek {
+  --peek-top: 24px;
+  --peek-bottom: 24px;
   position: fixed;
   inset: 0;
   z-index: 60;
   display: grid;
   place-items: center;
-  padding: 24px;
+  padding: var(--peek-top) 24px var(--peek-bottom);
   background: rgba(10, 12, 10, 0.86);
   pointer-events: none;
   animation: fade 120ms ease-out;
 }
 .peek-img {
-  width: min(78vw, calc((100dvh - 120px) * 2 / 3));
+  width: min(78vw, calc((100dvh - var(--peek-top) - var(--peek-bottom) - 40px) * 2 / 3));
   aspect-ratio: var(--card-ratio);
   object-fit: cover;
   border-radius: 14px;
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
 }
-.peek.over-hand { padding-bottom: calc(var(--hand-h) + 8px); }
-.peek.over-hand .peek-img { width: min(70vw, calc((100dvh - var(--hand-h) - 90px) * 2 / 3)); }
+.peek.over-hand { --peek-bottom: calc(var(--hand-h) + 8px); }
+.peek.over-hand .peek-img { width: min(70vw, calc((100dvh - var(--peek-top) - var(--peek-bottom) - 20px) * 2 / 3)); }
+.peek-clue {
+  position: fixed;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  color: #fff;
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.35;
+  word-break: break-word;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.6);
+}
 .peek-caption { position: absolute; bottom: 10%; color: #fff; font-size: 0.9375rem; text-align: center; padding: 0 20px; }
 
 /* Game banner */

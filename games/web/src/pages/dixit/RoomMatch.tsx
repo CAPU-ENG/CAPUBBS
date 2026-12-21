@@ -36,6 +36,7 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
   const tableRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const cardsRef = useRef<HTMLDivElement | null>(null);
+  const clueRef = useRef<HTMLParagraphElement | null>(null);
 
   useEffect(() => {
     setStaged([]);
@@ -211,7 +212,7 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
         {/* The whole middle is the table: no surface, no drop slot. */}
         <div className={`table-area${drag?.over ? ' drop' : ''}`} ref={tableRef}>
           <div className={`clue-plate${match.clue ? '' : ' empty'}`}>
-            <p className="clue-words">{match.clue ? `「${match.clue}」` : '正在构思描述'}</p>
+            <p className="clue-words" ref={clueRef}>{match.clue ? `「${match.clue}」` : '正在构思描述'}</p>
             {match.phase === 'reveal' && match.outcome && outcomeText[match.outcome] && (
               <span className={`outcome outcome-${match.outcome}`}>{outcomeText[match.outcome]}</span>
             )}
@@ -365,7 +366,15 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
         </div>
       )}
 
-      {peekCard && <CardPeek card={peekCard} caption={peekCaption} overHand={Boolean(handPeek.peekId)} />}
+      {peekCard && (
+        <CardPeek
+          card={peekCard}
+          caption={peekCaption}
+          overHand={Boolean(handPeek.peekId)}
+          // Keep the clue in view, in its usual place, while studying a card.
+          clue={match.clue && clueRef.current ? { text: match.clue, rect: clueRef.current.getBoundingClientRect() } : undefined}
+        />
+      )}
     </>
   );
 }
