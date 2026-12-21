@@ -388,6 +388,7 @@ interface Tween {
 }
 
 const HEAD_RADIUS = 36;
+const FILLET_RATIO = 0.8;
 const SLIDE_MS = 520;
 const RETRACT_MS = 300;
 const GROW_MS = 380;
@@ -404,24 +405,27 @@ function tweenAt(tween: Tween, now: number): { shape: DropShape; done: boolean }
   };
 }
 
-// dropPath draws the droplet as one closed curve: it leaves the screen edge
-// at the very top, swells out on Bézier shoulders into a round head around
-// the avatar, and runs back into the edge at the very bottom.
+// dropPath draws the droplet: a round head around the avatar joined to the
+// screen edge, where it flares out on two concave circular arcs. The arcs
+// scale with the head, so a bigger head also reaches further along the edge.
 function dropPath(side: Side, width: number, height: number, { cx, cy, a }: DropShape) {
   if (a < 0.002 || height <= 0) return '';
-  const x = (v: number) => (side === 'left' ? v : width - v).toFixed(1);
+  const left = side === 'left';
+  const x = (v: number) => (left ? v : width - v).toFixed(1);
   const y = (v: number) => v.toFixed(1);
   const c = cx * a;
   const r = HEAD_RADIUS * a;
-  const top = cy - r;
-  const bottom = cy + r;
-  const bulge = r * 1.33;
-  const shoulder = Math.max(0, c - r * 1.3);
+  const f = Math.min(c, r * FILLET_RATIO);
+  // Mirroring for the right edge flips every arc's direction.
+  const cw = left ? 1 : 0;
+  const ccw = left ? 0 : 1;
   return [
-    `M${x(0)},0`,
-    `C${x(0)},${y(top * 0.55)} ${x(shoulder)},${y(top)} ${x(c)},${y(top)}`,
-    `C${x(c + bulge)},${y(top)} ${x(c + bulge)},${y(bottom)} ${x(c)},${y(bottom)}`,
-    `C${x(shoulder)},${y(bottom)} ${x(0)},${y(bottom + (height - bottom) * 0.45)} ${x(0)},${y(height)}`,
+    `M${x(0)},${y(cy - r - f)}`,
+    `A${f.toFixed(1)},${f.toFixed(1)} 0 0 ${ccw} ${x(f)},${y(cy - r)}`,
+    `L${x(c)},${y(cy - r)}`,
+    `A${r.toFixed(1)},${r.toFixed(1)} 0 0 ${cw} ${x(c)},${y(cy + r)}`,
+    `L${x(f)},${y(cy + r)}`,
+    `A${f.toFixed(1)},${f.toFixed(1)} 0 0 ${ccw} ${x(0)},${y(cy + r + f)}`,
     'Z',
   ].join(' ');
 }
