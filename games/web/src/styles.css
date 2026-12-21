@@ -373,6 +373,7 @@ h1, h2, h3, p { margin: 0; }
 
 /* Match: a fixed-height screen; only the board scrolls. */
 .room-page.status-playing {
+  position: relative;
   height: 100dvh;
   min-height: 0;
   overflow: hidden;
@@ -544,7 +545,7 @@ h1, h2, h3, p { margin: 0; }
    swells into a head around the avatar and returns at the bottom. */
 .teller-drop {
   position: absolute;
-  inset: 0;
+  left: 0;
   z-index: 0;
   pointer-events: none;
   overflow: visible;
@@ -780,7 +781,7 @@ button.seat-circle:active { background: var(--brand-soft); }
 .clue-dialog .clue-input { min-height: 44px; }
 
 /* Fan-shaped hand: big cards that run off the bottom of the screen */
-.match-action { flex: none; display: flex; align-items: center; justify-content: center; gap: 8px; height: 52px; }
+.match-action { position: relative; z-index: 2; flex: none; display: flex; align-items: center; justify-content: center; gap: 8px; height: 52px; }
 .match-action .btn.primary {
   min-height: 42px;
   padding: 0 22px;

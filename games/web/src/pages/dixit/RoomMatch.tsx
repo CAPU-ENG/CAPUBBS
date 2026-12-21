@@ -199,8 +199,8 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
         <span className="phase-side end">第 {Math.min(match.turnIndex + 1, match.totalTurns)}/{match.totalTurns} 回合</span>
       </section>
 
-      <div className="board-scroll" ref={scrollRef}>
       <TellerDrop host={scrollRef} slot={tellerSlot} tick={phaseKey} />
+      <div className="board-scroll" ref={scrollRef}>
       <section className="board">
         <div className="seat-column">
           {left.map((slot) => (
@@ -387,7 +387,7 @@ interface Tween {
   duration: number;
 }
 
-const HEAD_RADIUS = 30;
+const HEAD_RADIUS = 36;
 const SLIDE_MS = 520;
 const RETRACT_MS = 300;
 const GROW_MS = 380;
@@ -430,7 +430,9 @@ function dropPath(side: Side, width: number, height: number, { cx, cy, a }: Drop
 // When the storyteller changes it slides along the edge, or draws back into
 // one edge and swells out of the other.
 function TellerDrop({ host, slot, tick }: { host: React.RefObject<HTMLDivElement | null>; slot: number; tick: string }) {
-  const [box, setBox] = useState({ width: 0, height: 0 });
+  // The drawing spans from the top of the board (just under the phase banner)
+  // to the bottom of the screen, behind the action button and the hand.
+  const [box, setBox] = useState({ top: 0, width: 0, height: 0 });
   const [, setFrame] = useState(0);
   const shapes = useRef<Record<Side, DropShape>>({ left: { cx: 0, cy: 0, a: 0 }, right: { cx: 0, cy: 0, a: 0 } });
   const tweens = useRef<Partial<Record<Side, Tween>>>({});
@@ -461,8 +463,11 @@ function TellerDrop({ host, slot, tick }: { host: React.RefObject<HTMLDivElement
     };
 
     const measure = (resized: boolean) => {
-      const outer = element.getBoundingClientRect();
-      setBox({ width: outer.width, height: outer.height });
+      const page = (element.offsetParent as HTMLElement | null) ?? element;
+      const pageRect = page.getBoundingClientRect();
+      const top = element.offsetTop;
+      const outer = { left: pageRect.left, top: pageRect.top + top, width: pageRect.width, height: pageRect.height - top };
+      setBox({ top, width: outer.width, height: outer.height });
       const circle = element.querySelector<HTMLElement>(`[data-slot="${slot}"] .seat-circle`);
       const previous = active.current;
       if (!circle) {
@@ -493,13 +498,14 @@ function TellerDrop({ host, slot, tick }: { host: React.RefObject<HTMLDivElement
     measure(false);
     const observer = new ResizeObserver(() => measure(true));
     observer.observe(element);
+    if (element.offsetParent) observer.observe(element.offsetParent);
     return () => observer.disconnect();
   }, [host, slot, tick]);
 
   useEffect(() => () => cancelAnimationFrame(raf.current), []);
 
   return (
-    <svg className="teller-drop" width={box.width} height={box.height} aria-hidden="true">
+    <svg className="teller-drop" width={box.width} height={box.height} style={{ top: box.top }} aria-hidden="true">
       {(['left', 'right'] as const).map((side) => {
         const d = dropPath(side, box.width, box.height, shapes.current[side]);
         return d ? <path key={side} d={d} /> : null;
