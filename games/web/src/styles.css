@@ -537,14 +537,16 @@ h1, h2, h3, p { margin: 0; }
   overflow: hidden;
 }
 .board-scroll .board { height: 100%; align-items: stretch; padding: 8px 0; }
-.board-scroll .seat-column { position: relative; z-index: 1; justify-content: space-between; gap: 14px; padding: 18px 0 4px; }
+.board-scroll .seat-column { position: relative; z-index: 1; justify-content: space-between; gap: 14px; padding: 36px 0 4px; }
 .board-scroll .table-area { position: relative; z-index: 1; }
 
 /* Storyteller droplet: a round head around the avatar, a neck that flares
    into the screen edge, in the colour of the current phase. */
 .teller-drop {
-  --r: 31px;
-  --fillet: 14px;
+  --r: 38px;
+  --fillet: 24px;
+  /* How far the head reaches past the avatar, toward the table. */
+  --reach-extra: 16px;
   position: absolute;
   z-index: 0;
   top: calc(var(--drop-top) - var(--r));
@@ -557,7 +559,7 @@ h1, h2, h3, p { margin: 0; }
     width 420ms cubic-bezier(0.5, 0, 0.2, 1),
     background 250ms;
 }
-.teller-drop.on { width: calc(var(--drop-reach) + var(--r)); transition-delay: 0ms, 260ms, 0ms; }
+.teller-drop.on { width: calc(var(--drop-reach) + var(--r) + var(--reach-extra)); transition-delay: 0ms, 260ms, 0ms; }
 .teller-drop:not(.on) { transition-delay: 0ms, 0ms, 0ms; }
 .teller-drop.left { left: 0; border-radius: 0 var(--r) var(--r) 0; }
 .teller-drop.right { right: 0; border-radius: var(--r) 0 0 var(--r); }
@@ -681,19 +683,24 @@ button.seat-circle:active { background: var(--brand-soft); }
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
-.seat-delta.empty { animation: none; }
-.seat-delta {
-  min-height: 0.75rem;
+.seat-note {
+  height: 0.875rem;
+  line-height: 0.875rem;
+  font-size: 0.625rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.seat-note.gain {
   color: var(--gold);
   font-size: 0.75rem;
   font-weight: 760;
-  line-height: 1;
   font-variant-numeric: tabular-nums;
   animation: dealt 260ms ease-out;
 }
 .seat-id {
   width: 100%;
-  min-height: 1.1em;
+  height: 1rem;
+  line-height: 1rem;
   text-align: center;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -702,7 +709,6 @@ button.seat-circle:active { background: var(--brand-soft); }
   color: var(--text);
 }
 .seat-id.placeholder { color: var(--text-muted); opacity: 0.6; }
-.seat-away { font-size: 0.625rem; color: var(--text-muted); }
 
 /* The whole middle is the table: no surface, no drop slot. */
 .table-area {
@@ -800,8 +806,7 @@ button.seat-circle:active { background: var(--brand-soft); }
 .clue-dialog .clue-input { min-height: 44px; }
 
 /* Fan-shaped hand: big cards that run off the bottom of the screen */
-.match-action { flex: none; display: flex; justify-content: center; gap: 8px; padding: 6px 0 2px; }
-.match-action:empty { display: none; }
+.match-action { flex: none; display: flex; align-items: center; justify-content: center; gap: 8px; height: 52px; }
 .match-action .btn.primary {
   min-height: 42px;
   padding: 0 22px;

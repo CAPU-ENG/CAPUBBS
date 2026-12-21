@@ -25,6 +25,7 @@ export default function SeatSpot({ slot, match, canSit, onSit, onPick }: Props) 
         )}
         {/* The name line stays even when empty so seats never jump. */}
         <span className="seat-id placeholder">{place}</span>
+        <span className="seat-note" />
       </div>
     );
   }
@@ -54,13 +55,18 @@ export default function SeatSpot({ slot, match, canSit, onSit, onPick }: Props) 
         <Avatar username={slot.username} avatar={slot.avatar} bot={slot.bot} size={46} />
         {slot.host && <span className="seat-host" title="房主">房</span>}
         <span className="seat-place">{place}</span>
+        {storyteller && <span className="seat-badge teller" title="说书人">说</span>}
         {acted && !storyteller && <span className="seat-badge done" aria-hidden="true">✓</span>}
         {seat && <span className="seat-points">{seat.score}</span>}
       </span>
       <span className="seat-id">{slot.username}</span>
-      {/* The gain line is always there in a match, so seats never shift. */}
-      {match && <span className={`seat-delta${delta > 0 ? '' : ' empty'}`} key={delta > 0 ? `d${match.turnIndex}` : 'none'}>{delta > 0 ? `+${delta}` : ''}</span>}
-      {away && <span className="seat-away">{seat?.left ? '已退出' : '离线'}</span>}
+      {/* Every seat has exactly one note line, filled or not, so nothing
+          that happens during play can move a seat. */}
+      {delta > 0 ? (
+        <span className="seat-note gain" key={`d${match?.turnIndex}`}>+{delta}</span>
+      ) : (
+        <span className="seat-note">{away ? (seat?.left ? '已退出' : '离线') : ''}</span>
+      )}
     </button>
   );
 }

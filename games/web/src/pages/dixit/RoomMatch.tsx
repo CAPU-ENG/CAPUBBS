@@ -270,6 +270,7 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
       </section>
       </div>
 
+      {/* Always present at a fixed height, so the board above never resizes. */}
       <div className="match-action">
         {canStage && (
           <button
