@@ -1,0 +1,328 @@
+package dixit
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"slices"
+	"testing"
+)
+
+func testRng() *rand.Rand { return rand.New(rand.NewPCG(1, 2)) }
+
+func deck(n int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = fmt.Sprintf("c%03d", i)
+	}
+	return out
+}
+
+func players(n int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = fmt.Sprintf("p%d", i)
+	}
+	return out
+}
+
+func table(cards map[string]int) []TableCard {
+	var out []TableCard
+	for c, o := range cards {
+		out = append(out, TableCard{Card: c, Owner: o})
+	}
+	return out
+}
+
+func TestScoreTurn(t *testing.T) {
+	// Seat 0 tells "S"; seats 1..3 played A, B, C.
+	tb := table(map[string]int{"S": 0, "A": 1, "B": 2, "C": 3})
+	cases := []struct {
+		name     string
+		votes    map[int][]string
+		maxVotes int
+		want     []int
+	}{
+		{"nobody finds", map[int][]string{1: {"B"}, 2: {"A"}, 3: {"A"}}, 1, []int{0, 2 + 2, 2 + 1, 2}},
+		{"everybody finds", map[int][]string{1: {"S"}, 2: {"S"}, 3: {"S"}}, 1, []int{0, 2, 2, 2}},
+		{"some find", map[int][]string{1: {"S"}, 2: {"A"}, 3: {"S"}}, 1, []int{3, 3 + 1, 0, 3}},
+		{"decoy votes stack", map[int][]string{1: {"C"}, 2: {"C"}, 3: {"S"}}, 1, []int{3, 0, 0, 3 + 2}},
+		// Double vote: any vote on S counts as finding it.
+		{"double all find", map[int][]string{1: {"S", "B"}, 2: {"S"}, 3: {"A", "S"}}, 2, []int{0, 2 + 1, 2 + 1, 2}},
+		{"double some find", map[int][]string{1: {"S", "B"}, 2: {"S"}, 3: {"A", "B"}}, 2, []int{3, 3 + 1, 5 + 2, 0}},
+		{"single vote in double mode none", map[int][]string{1: {"B"}, 2: {"A"}, 3: {"A", "B"}}, 2, []int{0, 2 + 2, 2 + 2, 2}},
+		{"no votes", map[int][]string{}, 1, []int{0, 0, 0, 0}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := ScoreTurn(4, 0, "S", tb, c.votes, c.maxVotes)
+			if !slices.Equal(got, c.want) {
+				t.Fatalf("got %v want %v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestNewValidates(t *testing.T) {
+	s := DefaultSettings()
+	if _, err := New(players(2), s, deck(100), testRng()); err == nil {
+		t.Fatal("two players accepted")
+	}
+	if _, err := New(players(11), s, deck(100), testRng()); err == nil {
+		t.Fatal("eleven players accepted")
+	}
+	if _, err := New(players(10), s, deck(59), testRng()); err == nil {
+		t.Fatal("short deck accepted")
+	}
+	g, err := New(players(10), s, deck(60), testRng())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, seat := range g.Seats {
+		if len(seat.Hand) != 6 {
+			t.Fatalf("hand %d", len(seat.Hand))
+		}
+	}
+}
+
+// playTurn has every listener play its first card and vote for the first
+// legal card on the table.
+func playTurn(t *testing.T, g *Game, rng *rand.Rand) {
+	t.Helper()
+	st := g.Turn.Storyteller
+	if err := g.Story(st, g.Seats[st].Hand[0], "  一只 猫  "); err != nil {
+		t.Fatal(err)
+	}
+	if g.Turn.Clue != "一只 猫" {
+		t.Fatalf("clue %q", g.Turn.Clue)
+	}
+	for i := range g.Seats {
+		if g.IsListener(i) {
+			if err := g.Submit(i, g.Seats[i].Hand[:g.CardsPerListener()]); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if !g.SubmitComplete() {
+		t.Fatal("submit not complete")
+	}
+	g.StartVoting(rng)
+	for i := range g.Seats {
+		if !g.IsListener(i) {
+			continue
+		}
+		for _, tc := range g.Turn.Table {
+			if tc.Owner != i {
+				if err := g.Vote(i, []string{tc.Card}); err != nil {
+					t.Fatal(err)
+				}
+				break
+			}
+		}
+	}
+	if !g.VoteComplete() {
+		t.Fatal("vote not complete")
+	}
+	g.Score()
+	g.NextTurn(rng)
+}
+
+func TestFullMatchRotatesAndReshuffles(t *testing.T) {
+	rng := testRng()
+	s := DefaultSettings()
+	s.Rounds = 3
+	g, err := New(players(4), s, deck(24), rng) // tight deck forces reshuffles
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := g.StartSeat
+	var storytellers []int
+	for g.Phase != PhaseFinished {
+		storytellers = append(storytellers, g.Turn.Storyteller)
+		playTurn(t, g, rng)
+		total := len(g.Draw) + len(g.Discard)
+		for _, seat := range g.Seats {
+			total += len(seat.Hand)
+			if g.Phase != PhaseFinished && len(seat.Hand) != 6 {
+				t.Fatalf("hand not refilled: %d", len(seat.Hand))
+			}
+		}
+		if total != 24 {
+			t.Fatalf("cards lost: %d", total)
+		}
+	}
+	if len(storytellers) != 12 {
+		t.Fatalf("turns %d", len(storytellers))
+	}
+	for i, st := range storytellers {
+		if st != (start+i)%4 {
+			t.Fatalf("turn %d storyteller %d", i, st)
+		}
+	}
+	if len(g.History) != 12 {
+		t.Fatalf("history %d", len(g.History))
+	}
+}
+
+func TestVoteRules(t *testing.T) {
+	rng := testRng()
+	s := DefaultSettings()
+	s.DoubleVote = true
+	g, _ := New(players(6), s, deck(60), rng)
+	st := g.Turn.Storyteller
+	_ = g.Story(st, g.Seats[st].Hand[0], "x")
+	for i := range g.Seats {
+		if i != st {
+			_ = g.Submit(i, g.Seats[i].Hand[:1])
+		}
+	}
+	g.StartVoting(rng)
+	voter := (st + 1) % 6
+	var own, other []string
+	for _, tc := range g.Turn.Table {
+		if tc.Owner == voter {
+			own = append(own, tc.Card)
+		} else {
+			other = append(other, tc.Card)
+		}
+	}
+	if err := g.Vote(voter, own); err != ErrOwnCard {
+		t.Fatalf("own card: %v", err)
+	}
+	if err := g.Vote(voter, []string{other[0], other[0]}); err != ErrDuplicate {
+		t.Fatalf("duplicate: %v", err)
+	}
+	if err := g.Vote(voter, other[:3]); err != ErrCardCount {
+		t.Fatalf("three votes: %v", err)
+	}
+	if err := g.Vote(st, other[:1]); err != ErrNotYourTurn {
+		t.Fatalf("storyteller vote: %v", err)
+	}
+	if err := g.Vote(voter, other[:2]); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Vote(voter, other[:1]); err != ErrAlreadyDone {
+		t.Fatalf("second vote: %v", err)
+	}
+}
+
+func TestDoubleVoteNeedsSixSeats(t *testing.T) {
+	s := DefaultSettings()
+	s.DoubleVote = true
+	g, _ := New(players(5), s, deck(60), testRng())
+	if g.MaxVotes() != 1 {
+		t.Fatal("double vote with five seats")
+	}
+}
+
+func TestThreePlayerVariant(t *testing.T) {
+	rng := testRng()
+	g, _ := New(players(3), DefaultSettings(), deck(30), rng)
+	if g.CardsPerListener() != 2 {
+		t.Fatal("variant off")
+	}
+	st := g.Turn.Storyteller
+	_ = g.Story(st, g.Seats[st].Hand[0], "x")
+	l := (st + 1) % 3
+	if err := g.Submit(l, g.Seats[l].Hand[:1]); err != ErrCardCount {
+		t.Fatalf("one card: %v", err)
+	}
+	g.SubmitTimeout(rng)
+	if len(g.Turn.Table) != 5 || g.Phase != PhaseVote {
+		t.Fatalf("table %d phase %s", len(g.Turn.Table), g.Phase)
+	}
+	off := DefaultSettings()
+	off.ThreePlayerVariant = false
+	g2, _ := New(players(3), off, deck(30), rng)
+	if g2.CardsPerListener() != 1 {
+		t.Fatal("variant on")
+	}
+}
+
+func TestTimeouts(t *testing.T) {
+	rng := testRng()
+	g, _ := New(players(4), DefaultSettings(), deck(40), rng)
+	first := g.Turn.Storyteller
+	g.StoryTimeout()
+	if g.TurnIndex != 1 || g.History[0].Outcome != OutcomeSkipped || g.Phase != PhaseStory {
+		t.Fatal("story timeout did not skip")
+	}
+	if g.Turn.Storyteller != (first+1)%4 {
+		t.Fatal("storyteller did not rotate")
+	}
+	st := g.Turn.Storyteller
+	_ = g.Story(st, g.Seats[st].Hand[0], "x")
+	g.SubmitTimeout(rng)
+	if g.Phase != PhaseVote || len(g.Turn.Table) != 4 || len(g.Turn.AutoPlayed) != 3 {
+		t.Fatalf("submit timeout: phase %s table %d", g.Phase, len(g.Turn.Table))
+	}
+	g.VoteTimeout(rng)
+	if g.Phase != PhaseReveal {
+		t.Fatal("vote timeout did not score")
+	}
+	for seat, vs := range g.Turn.Votes {
+		owner, _ := g.tableOwner(vs[0])
+		if owner == seat {
+			t.Fatal("auto vote on own card")
+		}
+	}
+}
+
+func TestStorytellerLeavesSkipsAndReturnsCards(t *testing.T) {
+	rng := testRng()
+	g, _ := New(players(4), DefaultSettings(), deck(40), rng)
+	st := g.Turn.Storyteller
+	_ = g.Story(st, g.Seats[st].Hand[0], "x")
+	l := (st + 1) % 4
+	_ = g.Submit(l, g.Seats[l].Hand[:1])
+	g.SetLeft(st, true)
+	if g.TurnIndex != 1 || g.Phase != PhaseStory {
+		t.Fatal("turn not skipped")
+	}
+	if len(g.Seats[st].Hand) != 6 || len(g.Seats[l].Hand) != 6 {
+		t.Fatal("cards not returned")
+	}
+	// Leaving listener keeps score and hand; skipped as storyteller later.
+	g.SetLeft(st, false)
+	if g.Seats[st].Left {
+		t.Fatal("not rejoined")
+	}
+}
+
+func TestAbsentListenerNotAwaited(t *testing.T) {
+	rng := testRng()
+	g, _ := New(players(4), DefaultSettings(), deck(40), rng)
+	st := g.Turn.Storyteller
+	away := (st + 1) % 4
+	g.SetLeft(away, true)
+	_ = g.Story(st, g.Seats[st].Hand[0], "x")
+	for i := range g.Seats {
+		if g.IsListener(i) {
+			_ = g.Submit(i, g.Seats[i].Hand[:1])
+		}
+	}
+	if !g.SubmitComplete() {
+		t.Fatal("waiting for absent listener")
+	}
+	if err := g.Submit(away, g.Seats[away].Hand[:1]); err != ErrSeatLeft {
+		t.Fatalf("absent submit: %v", err)
+	}
+}
+
+func TestSkipAbsentStoryteller(t *testing.T) {
+	g, _ := New(players(4), DefaultSettings(), deck(40), testRng())
+	st := g.Turn.Storyteller
+	g.Seats[(st+1)%4].Left = true
+	g.StoryTimeout()
+	if !g.SkipAbsentStoryteller() || g.Turn.Storyteller != (st+2)%4 || g.TurnIndex != 2 {
+		t.Fatal("absent storyteller not skipped")
+	}
+}
+
+func TestStandingsShareRanks(t *testing.T) {
+	g := &Game{Seats: []Seat{{Username: "a", Score: 5}, {Username: "b", Score: 9}, {Username: "c", Score: 5}, {Username: "d", Score: 1}}}
+	got := g.Standings()
+	ranks := []int{got[0].Rank, got[1].Rank, got[2].Rank, got[3].Rank}
+	if !slices.Equal(ranks, []int{1, 2, 2, 4}) || got[0].Username != "b" {
+		t.Fatalf("standings %+v", got)
+	}
+}

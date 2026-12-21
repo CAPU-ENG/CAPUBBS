@@ -1,0 +1,130 @@
+# 游戏平台（/games）
+
+独立于论坛的游戏平台，入口 `https://chexie.net/games/`。账号直接沿用论坛登录态（`token` Cookie），首个游戏为《纸言片语》。
+
+整个平台是一个 Go 服务，同时提供前端页面、JSON 接口和 WebSocket，打包为一个 Docker 容器。Web 服务器只需把 `/games` 整段转发给容器，不参与论坛的新旧分流。
+
+```
+games/
+├── server/                  Go 服务
+│   ├── cmd/games/           入口与环境变量配置
+│   └── internal/
+│       ├── dixit/           纸言片语规则（纯状态机，含单元测试）
+│       ├── rooms/           房间：成员、房主、计时、暂停、可见性裁剪、推送
+│       ├── auth/            论坛 token → 用户名（只读 userinfo）
+│       ├── store/           MySQL 持久化（房间快照、对局结果）与建表 SQL
+│       ├── cards/           卡牌清单与本地占位卡
+│       └── httpapi/         HTTP / WebSocket / 静态文件
+├── web/                     前端（Vite + React，移动端优先）
+├── cards/                   卡牌清单挂载目录
+├── Dockerfile
+├── docker-compose.yml
+└── .env.example
+```
+
+## 规则实现
+
+- 3–10 人；开局随机决定首位说书人，之后按座位轮替，回到首位说书人记为一轮；总回合数 = 轮次 × 人数。
+- 房间设置：轮次（1–5）、手牌数（4–8，默认 6）、三人局每人出两张、六人以上双票、各阶段时限。
+- 计分：
+  - 无人或全员猜中主角卡：所有投票的听众 +2，说书人 0。
+  - 部分猜中：说书人 +3，猜中者 +3；双票模式下只投一票且猜中 +5。
+  - 双票模式任一票命中即算猜中；两票不能投同一张；不能投自己的牌。
+  - 配角卡每被投一票，其主人 +1（任何情况下都计）。
+- 牌堆抽空后，将弃牌堆洗匀再发。开局要求牌库 ≥ 人数 × 手牌数。
+- 超时：说书超时跳过本回合；出牌、投票超时由服务端随机代为操作；揭晓阶段到时自动进入下一回合，房主可提前进入。
+- 在场玩家少于 3 人时暂停计时，恢复后继续。
+- 开局后不接受新玩家，新加入者为观战；退出的玩家可凭房间码或链接回到原座位，分数与手牌保留。
+- 说书人退出时跳过当前回合，已出的牌退回各自手牌。
+- 房主退出时自动转让；房主可转让房主、解散房间（前端二次确认）。
+- 房间码 8 位十六进制；同一账号同时只能在一个房间。
+- 排名同分并列（1、1、3）。
+- 揭晓前，他人手牌、主角卡、出牌归属和投票都不会下发到前端。
+
+## 本地开发
+
+本地需要两个服务：论坛 PHP 服务（用于登录）和游戏 Go 服务。两者都在 `localhost` 上，Cookie 不区分端口，因此登录态可以共用。
+
+```bash
+# 1. 论坛（仓库根目录）
+php -c php.ini -S localhost:8080 router.php
+
+# 2. 前端构建
+cd games/web && npm install && npm run build
+
+# 3. 游戏服务（数据库连接按本地 config.php 填写）
+cd games/server
+GAMES_DB_DSN='root:密码@tcp(127.0.0.1:3306)/capubbs?charset=utf8mb4' \
+GAMES_AUTO_MIGRATE=true GAMES_FORUM_URL=http://localhost:8080 \
+GAMES_ADDR=127.0.0.1:8090 go run ./cmd/games
+```
+
+先在 `http://localhost:8080/bbs/login` 登录，再打开 `http://localhost:8090/games/`。改前端时可用 `npm run dev`（`http://localhost:5180/games/`，接口代理到 8090）。
+
+测试：
+
+```bash
+cd games/server && go test -race ./...
+cd games/web && npm run typecheck
+```
+
+未配置卡牌清单时，服务使用 120 张生成的占位卡（`/games/api/dixit/placeholder/*.svg`）。
+
+## 配置
+
+见 `.env.example`。主要变量：
+
+| 变量 | 说明 |
+| --- | --- |
+| `GAMES_DB_DSN` | MySQL 连接，需能读 `userinfo`、读写 `games_*` 表 |
+| `GAMES_AUTO_MIGRATE` | 启动时建表（`server/internal/store/schema.sql`） |
+| `GAMES_DIXIT_MANIFEST` | 卡牌清单路径，空则使用占位卡 |
+| `GAMES_CARD_BASE` | 覆盖清单中的 CDN 地址 |
+| `GAMES_FORUM_URL` | 登录链接所在的论坛地址，空为同站 |
+| `GAMES_IDLE_MINUTES` | 无人在线的房间多久后关闭，默认 30 |
+
+## 部署
+
+```bash
+cd games
+cp .env.example .env   # 填写数据库连接等
+docker compose up -d --build
+```
+
+容器只监听宿主机 `127.0.0.1:8090`。Web 服务器把 `/games` 转发过去即可，WebSocket 需要单独一条规则。
+
+Apache（需启用 `proxy`、`proxy_http`、`proxy_wstunnel`）：
+
+```apache
+ProxyPreserveHost On
+ProxyPass        /games/ws/ ws://127.0.0.1:8090/games/ws/
+ProxyPass        /games     http://127.0.0.1:8090/games
+ProxyPassReverse /games     http://127.0.0.1:8090/games
+```
+
+Nginx（`$connection_upgrade` 需在 `http` 段定义 `map $http_upgrade $connection_upgrade { default upgrade; '' close; }`）：
+
+```nginx
+location /games {
+    proxy_pass http://127.0.0.1:8090;
+    proxy_set_header Host $host;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_read_timeout 120s;
+}
+```
+
+`Host` 必须原样传给容器，否则同源校验会拒绝写操作和 WebSocket。
+
+## 接口
+
+所有接口都需要论坛登录 Cookie。写操作为 `POST` + JSON，跨站来源一律拒绝。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/games/api/me` | 当前用户、所在房间、登录地址 |
+| POST | `/games/api/dixit/rooms` | 创建房间，返回 `code` |
+| GET | `/games/api/dixit/rooms/{code}` | 房间视图（按查看者裁剪） |
+| POST | `/games/api/dixit/rooms/{code}/{action}` | `join` `leave` `dissolve` `transfer{to}` `settings{settings}` `start` `story{card,clue}` `submit{cards}` `vote{cards}` `next` `reset` |
+| GET | `/games/ws/dixit/{code}` | WebSocket，推送 `{"type":"state","room":…}` 与 `{"type":"gone","reason":…}` |

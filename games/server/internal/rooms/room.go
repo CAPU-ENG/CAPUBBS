@@ -1,0 +1,462 @@
+package rooms
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	mrand "math/rand/v2"
+	"net/http"
+	"sync"
+	"time"
+
+	"capubbs/games/internal/dixit"
+	"capubbs/games/internal/store"
+)
+
+type Status string
+
+const (
+	StatusLobby    Status = "lobby"
+	StatusPlaying  Status = "playing"
+	StatusFinished Status = "finished"
+)
+
+type Role string
+
+const (
+	RolePlayer    Role = "player"
+	RoleSpectator Role = "spectator"
+)
+
+// Member is someone currently in the room. A player who quits a running match
+// stops being a member but keeps their seat (marked Left) for resuming.
+type Member struct {
+	Username string `json:"username"`
+	Role     Role   `json:"role"`
+}
+
+// Sub is one live connection. C carries the latest encoded message; older
+// unread messages are dropped.
+type Sub struct {
+	room *Room
+	user string
+	C    chan []byte
+}
+
+type Room struct {
+	mgr *Manager
+	mu  sync.Mutex
+	rng *mrand.Rand
+
+	Code      string
+	Host      string
+	Status    Status
+	Settings  dixit.Settings
+	Members   []Member
+	Game      *dixit.Game
+	CreatedAt time.Time
+	StartedAt time.Time
+
+	// Phase clock. phaseKey identifies the phase the deadline belongs to.
+	phaseKey  string
+	deadline  time.Time
+	Paused    bool
+	remaining time.Duration
+
+	timer      *time.Timer
+	timerGen   int
+	subs       map[*Sub]struct{}
+	lastActive time.Time
+	dissolved  bool
+}
+
+func (r *Room) member(user string) int {
+	for i, m := range r.Members {
+		if m.Username == user {
+			return i
+		}
+	}
+	return -1
+}
+
+func (r *Room) playerCount() int {
+	n := 0
+	for _, m := range r.Members {
+		if m.Role == RolePlayer {
+			n++
+		}
+	}
+	return n
+}
+
+func (r *Room) join(user string) error {
+	if r.member(user) >= 0 {
+		return nil
+	}
+	switch r.Status {
+	case StatusLobby:
+		role := RolePlayer
+		if r.playerCount() >= dixit.MaxPlayers {
+			role = RoleSpectator
+		}
+		r.Members = append(r.Members, Member{Username: user, Role: role})
+	default:
+		// Only seated players may come back into a match; others watch.
+		if r.Game != nil {
+			if seat := r.Game.SeatOf(user); seat >= 0 {
+				r.Game.SetLeft(seat, false)
+				r.Members = append(r.Members, Member{Username: user, Role: RolePlayer})
+				return nil
+			}
+		}
+		r.Members = append(r.Members, Member{Username: user, Role: RoleSpectator})
+	}
+	return nil
+}
+
+func (r *Room) leave(user string) error {
+	i := r.member(user)
+	if i < 0 {
+		return errNotIn
+	}
+	r.Members = append(r.Members[:i], r.Members[i+1:]...)
+	if r.Status == StatusPlaying && r.Game != nil {
+		if seat := r.Game.SeatOf(user); seat >= 0 {
+			r.Game.SetLeft(seat, true)
+		}
+	}
+	r.mgr.release(user, r.Code)
+	r.closeSubs(user, "left")
+	if len(r.Members) == 0 {
+		r.dissolve("empty")
+		return nil
+	}
+	if r.Host == user {
+		r.Host = r.nextHost()
+	}
+	return nil
+}
+
+func (r *Room) nextHost() string {
+	for _, m := range r.Members {
+		if m.Role == RolePlayer {
+			return m.Username
+		}
+	}
+	return r.Members[0].Username
+}
+
+func (r *Room) start(user string) error {
+	if r.Host != user {
+		return errNotHost
+	}
+	if r.Status != StatusLobby {
+		return errNotLobby
+	}
+	var players []string
+	for _, m := range r.Members {
+		if m.Role == RolePlayer {
+			players = append(players, m.Username)
+		}
+	}
+	g, err := dixit.New(players, r.Settings, r.mgr.deck.IDs(), r.rng)
+	if err != nil {
+		return errf(http.StatusBadRequest, "%s", err.Error())
+	}
+	r.Game = g
+	r.Status = StatusPlaying
+	r.StartedAt = time.Now()
+	r.phaseKey = ""
+	r.Paused = false
+	return nil
+}
+
+// toLobby clears the finished match; watchers fill free player places.
+func (r *Room) toLobby() {
+	r.Game = nil
+	r.Status = StatusLobby
+	r.phaseKey = ""
+	r.Paused = false
+	r.deadline = time.Time{}
+	r.stopTimer()
+	players := r.playerCount()
+	for i := range r.Members {
+		if r.Members[i].Role == RoleSpectator && players < dixit.MaxPlayers {
+			r.Members[i].Role = RolePlayer
+			players++
+		}
+	}
+}
+
+// act runs a player action against the match.
+func (r *Room) act(user string, fn func(g *dixit.Game, seat int) error) error {
+	if r.Status != StatusPlaying {
+		return errNotPlay
+	}
+	if r.member(user) < 0 {
+		return errNotIn
+	}
+	seat := r.Game.SeatOf(user)
+	if seat < 0 {
+		return errNotSeat
+	}
+	if r.Paused {
+		return errf(http.StatusConflict, "游戏已暂停")
+	}
+	if err := fn(r.Game, seat); err != nil {
+		return errf(http.StatusBadRequest, "%s", err.Error())
+	}
+	return nil
+}
+
+func (r *Room) phaseDuration(p dixit.Phase) time.Duration {
+	s := r.Game.Settings
+	switch p {
+	case dixit.PhaseStory:
+		return time.Duration(s.StorySeconds) * time.Second
+	case dixit.PhaseSubmit:
+		return time.Duration(s.SubmitSeconds) * time.Second
+	case dixit.PhaseVote:
+		return time.Duration(s.VoteSeconds) * time.Second
+	case dixit.PhaseReveal:
+		return time.Duration(s.RevealSeconds) * time.Second
+	}
+	return 0
+}
+
+// settle advances through phases that are already complete, handles pausing
+// and arms the clock for the current phase.
+func (r *Room) settle() {
+	if r.Status != StatusPlaying {
+		r.stopTimer()
+		return
+	}
+	g := r.Game
+	now := time.Now()
+	for {
+		if g.Phase == dixit.PhaseFinished {
+			r.finish()
+			return
+		}
+		if g.ActiveCount() < dixit.MinPlayers {
+			if !r.Paused {
+				r.Paused = true
+				r.remaining = max(0, r.deadline.Sub(now))
+				r.stopTimer()
+			}
+			return
+		}
+		if r.Paused {
+			r.Paused = false
+			r.deadline = now.Add(r.remaining)
+		}
+		switch {
+		case g.SkipAbsentStoryteller():
+		case g.SubmitComplete():
+			g.StartVoting(r.rng)
+		case g.VoteComplete():
+			g.Score()
+		default:
+			key := fmt.Sprintf("%d:%s", g.TurnIndex, g.Phase)
+			if key != r.phaseKey {
+				r.phaseKey = key
+				r.deadline = now.Add(r.phaseDuration(g.Phase))
+			}
+			r.armTimer()
+			return
+		}
+	}
+}
+
+func (r *Room) stopTimer() {
+	r.timerGen++
+	if r.timer != nil {
+		r.timer.Stop()
+		r.timer = nil
+	}
+}
+
+func (r *Room) armTimer() {
+	r.stopTimer()
+	gen := r.timerGen
+	r.timer = time.AfterFunc(time.Until(r.deadline), func() { r.onTimeout(gen) })
+}
+
+func (r *Room) onTimeout(gen int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.dissolved || gen != r.timerGen || r.Status != StatusPlaying || r.Paused {
+		return
+	}
+	g := r.Game
+	switch g.Phase {
+	case dixit.PhaseStory:
+		g.StoryTimeout()
+	case dixit.PhaseSubmit:
+		g.SubmitTimeout(r.rng)
+	case dixit.PhaseVote:
+		g.VoteTimeout(r.rng)
+	case dixit.PhaseReveal:
+		g.NextTurn(r.rng)
+	}
+	r.settle()
+	r.save()
+	r.broadcast()
+}
+
+// resumeClock re-arms a restored room, giving players a short grace period
+// when the saved deadline passed while the service was down.
+func (r *Room) resumeClock() {
+	if r.Status != StatusPlaying || r.Paused {
+		return
+	}
+	if minDeadline := time.Now().Add(15 * time.Second); r.deadline.Before(minDeadline) {
+		r.deadline = minDeadline
+	}
+	r.armTimer()
+}
+
+func (r *Room) finish() {
+	r.Status = StatusFinished
+	r.stopTimer()
+	r.deadline = time.Time{}
+	r.Paused = false
+	g := r.Game
+	standings := g.Standings()
+	players := make([]store.MatchPlayer, len(standings))
+	for i, s := range standings {
+		players[i] = store.MatchPlayer{Username: s.Username, Score: s.Score, Rank: s.Rank}
+	}
+	record, _ := json.Marshal(map[string]any{
+		"settings":  g.Settings,
+		"seats":     g.Seats,
+		"history":   g.History,
+		"standings": standings,
+	})
+	startedAt, code := r.StartedAt, r.Code
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := r.mgr.persist.SaveMatch(ctx, GameID, code, startedAt, time.Now(), players, record); err != nil {
+			r.mgr.logf("save match %s: %v", code, err)
+		}
+	}()
+}
+
+func (r *Room) dissolve(reason string) {
+	r.dissolved = true
+	r.stopTimer()
+	for s := range r.subs {
+		send(s, goneMessage(reason))
+		close(s.C)
+	}
+	r.subs = map[*Sub]struct{}{}
+	r.mgr.mu.Lock()
+	delete(r.mgr.rooms, r.Code)
+	for _, m := range r.Members {
+		if r.mgr.userRoom[m.Username] == r.Code {
+			delete(r.mgr.userRoom, m.Username)
+		}
+	}
+	r.mgr.mu.Unlock()
+	r.mgr.persist.DeleteRoom(r.Code)
+}
+
+func (r *Room) closeSubs(user, reason string) {
+	for s := range r.subs {
+		if s.user == user {
+			send(s, goneMessage(reason))
+			close(s.C)
+			delete(r.subs, s)
+		}
+	}
+}
+
+func send(s *Sub, msg []byte) {
+	select {
+	case <-s.C:
+	default:
+	}
+	select {
+	case s.C <- msg:
+	default:
+	}
+}
+
+func goneMessage(reason string) []byte {
+	b, _ := json.Marshal(map[string]string{"type": "gone", "reason": reason})
+	return b
+}
+
+func (r *Room) online(user string) bool {
+	for s := range r.subs {
+		if s.user == user {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Room) broadcast() {
+	views := map[string][]byte{}
+	for s := range r.subs {
+		msg, ok := views[s.user]
+		if !ok {
+			msg, _ = json.Marshal(map[string]any{"type": "state", "room": r.view(s.user)})
+			views[s.user] = msg
+		}
+		send(s, msg)
+	}
+}
+
+// snapshot is the persisted form of a room.
+type snapshot struct {
+	Code       string         `json:"code"`
+	Host       string         `json:"host"`
+	Status     Status         `json:"status"`
+	Settings   dixit.Settings `json:"settings"`
+	Members    []Member       `json:"members"`
+	Game       *dixit.Game    `json:"game"`
+	CreatedAt  time.Time      `json:"createdAt"`
+	StartedAt  time.Time      `json:"startedAt"`
+	PhaseKey   string         `json:"phaseKey"`
+	Deadline   time.Time      `json:"deadline"`
+	Paused     bool           `json:"paused"`
+	RemainingM int64          `json:"remainingMs"`
+}
+
+func (r *Room) save() {
+	if r.dissolved {
+		return
+	}
+	b, err := json.Marshal(snapshot{
+		Code: r.Code, Host: r.Host, Status: r.Status, Settings: r.Settings,
+		Members: r.Members, Game: r.Game, CreatedAt: r.CreatedAt, StartedAt: r.StartedAt,
+		PhaseKey: r.phaseKey, Deadline: r.deadline, Paused: r.Paused,
+		RemainingM: r.remaining.Milliseconds(),
+	})
+	if err != nil {
+		r.mgr.logf("snapshot %s: %v", r.Code, err)
+		return
+	}
+	r.mgr.persist.SaveRoom(r.Code, b)
+}
+
+func fromSnapshot(m *Manager, s snapshot) *Room {
+	return &Room{
+		mgr: m, rng: newRng(), subs: map[*Sub]struct{}{},
+		Code: s.Code, Host: s.Host, Status: s.Status, Settings: s.Settings,
+		Members: s.Members, Game: s.Game, CreatedAt: s.CreatedAt, StartedAt: s.StartedAt,
+		phaseKey: s.PhaseKey, deadline: s.Deadline, Paused: s.Paused,
+		remaining:  time.Duration(s.RemainingM) * time.Millisecond,
+		lastActive: time.Now(),
+	}
+}
+
+// AsError unwraps a rooms error for HTTP responses.
+func AsError(err error) (*Error, bool) {
+	var e *Error
+	ok := errors.As(err, &e)
+	return e, ok
+}

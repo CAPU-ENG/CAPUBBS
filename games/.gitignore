@@ -1,0 +1,4 @@
+.env
+
+# The root .gitignore ignores *test*; keep Go unit tests tracked.
+!*_test.go

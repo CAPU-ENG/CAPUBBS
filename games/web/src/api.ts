@@ -1,0 +1,139 @@
+export type Role = 'player' | 'spectator';
+export type RoomStatus = 'lobby' | 'playing' | 'finished';
+export type Phase = 'story' | 'submit' | 'vote' | 'reveal' | 'finished';
+
+export interface Me {
+  username: string | null;
+  room: { code: string; game: string } | null;
+  loginUrl: string;
+  forumUrl: string;
+}
+
+export interface Settings {
+  handSize: number;
+  rounds: number;
+  threePlayerVariant: boolean;
+  doubleVote: boolean;
+  storySeconds: number;
+  submitSeconds: number;
+  voteSeconds: number;
+  revealSeconds: number;
+}
+
+export interface Card {
+  id: string;
+  src: string;
+  thumb: string;
+}
+
+export interface SeatView {
+  username: string;
+  score: number;
+  left: boolean;
+  online: boolean;
+  submitted: boolean;
+  voted: boolean;
+}
+
+export interface TableView {
+  card: Card;
+  mine: boolean;
+  owner?: number;
+  voters?: number[];
+  isStory?: boolean;
+}
+
+export interface TurnView {
+  index: number;
+  round: number;
+  storyteller: number;
+  clue: string;
+  outcome: 'none' | 'all' | 'partial' | 'skipped';
+  deltas: number[];
+  table: TableView[];
+}
+
+export interface Standing {
+  seat: number;
+  username: string;
+  score: number;
+  rank: number;
+}
+
+export interface MatchView {
+  turnIndex: number;
+  totalTurns: number;
+  round: number;
+  totalRounds: number;
+  phase: Phase;
+  paused: boolean;
+  deadline: number;
+  remaining: number;
+  storyteller: number;
+  clue: string;
+  cardsPerListener: number;
+  maxVotes: number;
+  seats: SeatView[];
+  hand: Card[];
+  storyCard?: Card;
+  mySubmission: Card[];
+  myVotes: string[];
+  table: TableView[];
+  outcome?: TurnView['outcome'];
+  deltas?: number[];
+  history: TurnView[];
+  standings: Standing[];
+}
+
+export interface RoomView {
+  code: string;
+  game: string;
+  host: string;
+  status: RoomStatus;
+  you: { username: string; role: Role; seat: number };
+  members: { username: string; role: Role; online: boolean }[];
+  settings: Settings;
+  deckSize: number;
+  minPlayers: number;
+  maxPlayers: number;
+  match: MatchView | null;
+  serverNow: number;
+}
+
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+async function request<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`/games/api${path}`, {
+      method,
+      credentials: 'same-origin',
+      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError('网络连接失败', 0);
+  }
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new ApiError((data && typeof data.error === 'string' && data.error) || '请求失败', response.status);
+  }
+  return data as T;
+}
+
+export const api = {
+  me: () => request<Me>('GET', '/me'),
+  createRoom: () => request<{ code: string }>('POST', '/dixit/rooms'),
+  room: (code: string) => request<RoomView>('GET', `/dixit/rooms/${code}`),
+  action: (code: string, action: string, body: Record<string, unknown> = {}) =>
+    request<{ ok: true }>('POST', `/dixit/rooms/${code}/${action}`, body),
+};
+
+export function roomSocketUrl(code: string) {
+  const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
+  return `${scheme}://${window.location.host}/games/ws/dixit/${code}`;
+}

@@ -1,0 +1,220 @@
+package rooms
+
+import (
+	"slices"
+	"time"
+
+	"capubbs/games/internal/cards"
+	"capubbs/games/internal/dixit"
+)
+
+// View is what one viewer may see. Hidden information (other hands, which
+// card belongs to whom before the reveal, the storyteller's card) never
+// leaves the server.
+type View struct {
+	Code       string         `json:"code"`
+	Game       string         `json:"game"`
+	Host       string         `json:"host"`
+	Status     Status         `json:"status"`
+	You        YouView        `json:"you"`
+	Members    []MemberView   `json:"members"`
+	Settings   dixit.Settings `json:"settings"`
+	DeckSize   int            `json:"deckSize"`
+	MinPlayers int            `json:"minPlayers"`
+	MaxPlayers int            `json:"maxPlayers"`
+	Match      *MatchView     `json:"match"`
+	ServerNow  int64          `json:"serverNow"`
+}
+
+type YouView struct {
+	Username string `json:"username"`
+	Role     Role   `json:"role"`
+	Seat     int    `json:"seat"`
+}
+
+type MemberView struct {
+	Username string `json:"username"`
+	Role     Role   `json:"role"`
+	Online   bool   `json:"online"`
+}
+
+type SeatView struct {
+	Username  string `json:"username"`
+	Score     int    `json:"score"`
+	Left      bool   `json:"left"`
+	Online    bool   `json:"online"`
+	Submitted bool   `json:"submitted"`
+	Voted     bool   `json:"voted"`
+}
+
+type TableView struct {
+	Card    cards.Card `json:"card"`
+	Mine    bool       `json:"mine"`
+	Owner   *int       `json:"owner,omitempty"`
+	Voters  []int      `json:"voters,omitempty"`
+	IsStory bool       `json:"isStory,omitempty"`
+}
+
+type TurnView struct {
+	Index       int         `json:"index"`
+	Round       int         `json:"round"`
+	Storyteller int         `json:"storyteller"`
+	Clue        string      `json:"clue"`
+	Outcome     string      `json:"outcome"`
+	Deltas      []int       `json:"deltas"`
+	Table       []TableView `json:"table"`
+}
+
+type MatchView struct {
+	TurnIndex        int              `json:"turnIndex"`
+	TotalTurns       int              `json:"totalTurns"`
+	Round            int              `json:"round"`
+	TotalRounds      int              `json:"totalRounds"`
+	Phase            dixit.Phase      `json:"phase"`
+	Paused           bool             `json:"paused"`
+	Deadline         int64            `json:"deadline"`
+	Remaining        int64            `json:"remaining"`
+	Storyteller      int              `json:"storyteller"`
+	Clue             string           `json:"clue"`
+	CardsPerListener int              `json:"cardsPerListener"`
+	MaxVotes         int              `json:"maxVotes"`
+	Seats            []SeatView       `json:"seats"`
+	Hand             []cards.Card     `json:"hand"`
+	StoryCard        *cards.Card      `json:"storyCard,omitempty"`
+	MySubmission     []cards.Card     `json:"mySubmission"`
+	MyVotes          []string         `json:"myVotes"`
+	Table            []TableView      `json:"table"`
+	Outcome          string           `json:"outcome,omitempty"`
+	Deltas           []int            `json:"deltas,omitempty"`
+	History          []TurnView       `json:"history"`
+	Standings        []dixit.Standing `json:"standings"`
+}
+
+func (r *Room) view(user string) *View {
+	v := &View{
+		Code:       r.Code,
+		Game:       GameID,
+		Host:       r.Host,
+		Status:     r.Status,
+		You:        YouView{Username: user, Seat: -1},
+		Settings:   r.Settings,
+		DeckSize:   r.mgr.deck.Len(),
+		MinPlayers: dixit.MinPlayers,
+		MaxPlayers: dixit.MaxPlayers,
+		ServerNow:  time.Now().UnixMilli(),
+	}
+	for _, m := range r.Members {
+		v.Members = append(v.Members, MemberView{Username: m.Username, Role: m.Role, Online: r.online(m.Username)})
+		if m.Username == user {
+			v.You.Role = m.Role
+		}
+	}
+	if r.Game != nil {
+		v.You.Seat = r.Game.SeatOf(user)
+		v.Match = r.matchView(v.You.Seat)
+	}
+	return v
+}
+
+func (r *Room) revealedTable(table []dixit.TableCard, votes map[int][]string, storyCard string) []TableView {
+	out := make([]TableView, 0, len(table))
+	for _, tc := range table {
+		owner := tc.Owner
+		voters := []int{}
+		for seat, vs := range votes {
+			if slices.Contains(vs, tc.Card) {
+				voters = append(voters, seat)
+			}
+		}
+		slices.Sort(voters)
+		out = append(out, TableView{
+			Card:    r.mgr.deck.Card(tc.Card),
+			Owner:   &owner,
+			Voters:  voters,
+			IsStory: tc.Card == storyCard,
+		})
+	}
+	return out
+}
+
+func (r *Room) matchView(seat int) *MatchView {
+	g := r.Game
+	deck := r.mgr.deck
+	mv := &MatchView{
+		TurnIndex:        g.TurnIndex,
+		TotalTurns:       g.TotalTurns,
+		Round:            min(g.Round(), g.Settings.Rounds),
+		TotalRounds:      g.Settings.Rounds,
+		Phase:            g.Phase,
+		Paused:           r.Paused,
+		Storyteller:      -1,
+		CardsPerListener: g.CardsPerListener(),
+		MaxVotes:         g.MaxVotes(),
+		Hand:             []cards.Card{},
+		MySubmission:     []cards.Card{},
+		MyVotes:          []string{},
+		Table:            []TableView{},
+		History:          []TurnView{},
+		Standings:        g.Standings(),
+	}
+	if r.Paused {
+		mv.Remaining = r.remaining.Milliseconds()
+	} else if !r.deadline.IsZero() && r.Status == StatusPlaying {
+		mv.Deadline = r.deadline.UnixMilli()
+	}
+	t := g.Turn
+	for i, s := range g.Seats {
+		sv := SeatView{Username: s.Username, Score: s.Score, Left: s.Left, Online: r.online(s.Username)}
+		if t != nil {
+			_, sv.Submitted = t.Submissions[i]
+			_, sv.Voted = t.Votes[i]
+		}
+		mv.Seats = append(mv.Seats, sv)
+	}
+	if seat >= 0 {
+		for _, c := range g.Seats[seat].Hand {
+			mv.Hand = append(mv.Hand, deck.Card(c))
+		}
+	}
+	if t != nil {
+		mv.Storyteller = t.Storyteller
+		mv.Clue = t.Clue
+		if seat >= 0 {
+			for _, c := range t.Submissions[seat] {
+				mv.MySubmission = append(mv.MySubmission, deck.Card(c))
+			}
+			if vs, ok := t.Votes[seat]; ok {
+				mv.MyVotes = vs
+			}
+		}
+		if t.StoryCard != "" && (seat == t.Storyteller || g.Phase == dixit.PhaseReveal) {
+			c := deck.Card(t.StoryCard)
+			mv.StoryCard = &c
+		}
+		switch g.Phase {
+		case dixit.PhaseVote:
+			for _, tc := range t.Table {
+				mv.Table = append(mv.Table, TableView{Card: deck.Card(tc.Card), Mine: seat >= 0 && tc.Owner == seat})
+			}
+		case dixit.PhaseReveal:
+			mv.Table = r.revealedTable(t.Table, t.Votes, t.StoryCard)
+			for i := range mv.Table {
+				mv.Table[i].Mine = seat >= 0 && *mv.Table[i].Owner == seat
+			}
+			mv.Outcome = t.Outcome
+			mv.Deltas = t.Deltas
+		}
+	}
+	for _, h := range g.History {
+		mv.History = append(mv.History, TurnView{
+			Index:       h.Index,
+			Round:       h.Index/len(g.Seats) + 1,
+			Storyteller: h.Storyteller,
+			Clue:        h.Clue,
+			Outcome:     h.Outcome,
+			Deltas:      h.Deltas,
+			Table:       r.revealedTable(h.Table, h.Votes, h.StoryCard),
+		})
+	}
+	return mv
+}

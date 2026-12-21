@@ -1,0 +1,273 @@
+// Package httpapi exposes the game platform under /games: JSON actions,
+// a WebSocket per room for live state, and the single-page frontend.
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"capubbs/games/internal/auth"
+	"capubbs/games/internal/cards"
+	"capubbs/games/internal/dixit"
+	"capubbs/games/internal/rooms"
+)
+
+type Server struct {
+	Auth           *auth.Authenticator
+	Rooms          *rooms.Manager
+	WebDir         string
+	ForumURL       string // base for the forum login link; "" = same origin
+	OriginPatterns []string
+	Placeholders   bool
+	Logf           func(string, ...any)
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "ok") })
+	mux.HandleFunc("GET /games/api/me", s.me)
+	mux.HandleFunc("POST /games/api/dixit/rooms", s.user(s.createRoom))
+	mux.HandleFunc("GET /games/api/dixit/rooms/{code}", s.user(s.getRoom))
+	mux.HandleFunc("POST /games/api/dixit/rooms/{code}/{action}", s.user(s.roomAction))
+	mux.HandleFunc("GET /games/ws/dixit/{code}", s.user(s.roomSocket))
+	if s.Placeholders {
+		mux.HandleFunc("GET /games/api/dixit/placeholder/{name}", cards.PlaceholderHandler)
+	}
+	mux.HandleFunc("GET /games/api/", func(w http.ResponseWriter, r *http.Request) { writeError(w, http.StatusNotFound, "接口不存在") })
+	mux.HandleFunc("GET /games", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/games/", http.StatusPermanentRedirect)
+	})
+	mux.HandleFunc("GET /games/", s.static)
+	return mux
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func (s *Server) fail(w http.ResponseWriter, err error) {
+	if e, ok := rooms.AsError(err); ok {
+		writeError(w, e.Status, e.Msg)
+		return
+	}
+	s.Logf("internal error: %v", err)
+	writeError(w, http.StatusInternalServerError, "服务器错误")
+}
+
+// sameOrigin rejects cross-site writes. Browsers always send Origin on POST.
+func sameOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	host := r.Host
+	if fwd := r.Header.Get("X-Forwarded-Host"); fwd != "" {
+		host = strings.TrimSpace(strings.Split(fwd, ",")[0])
+	}
+	return strings.EqualFold(u.Host, host)
+}
+
+type userHandler func(w http.ResponseWriter, r *http.Request, user string)
+
+func (s *Server) user(h userHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && !sameOrigin(r) {
+			writeError(w, http.StatusForbidden, "来源不受信任")
+			return
+		}
+		user, err := s.Auth.User(r)
+		if errors.Is(err, auth.ErrNotLoggedIn) {
+			writeError(w, http.StatusUnauthorized, "请先登录论坛账号")
+			return
+		}
+		if err != nil {
+			s.Logf("auth: %v", err)
+			writeError(w, http.StatusServiceUnavailable, "暂时无法验证登录状态")
+			return
+		}
+		h(w, r, user)
+	}
+}
+
+func (s *Server) loginURL() string {
+	return strings.TrimRight(s.ForumURL, "/") + "/bbs/login"
+}
+
+func (s *Server) me(w http.ResponseWriter, r *http.Request) {
+	resp := map[string]any{"username": nil, "room": nil, "loginUrl": s.loginURL(), "forumUrl": strings.TrimRight(s.ForumURL, "/") + "/bbs/"}
+	user, err := s.Auth.User(r)
+	if err != nil && !errors.Is(err, auth.ErrNotLoggedIn) {
+		s.Logf("auth: %v", err)
+		writeError(w, http.StatusServiceUnavailable, "暂时无法验证登录状态")
+		return
+	}
+	if user != "" {
+		resp["username"] = user
+		if code := s.Rooms.CurrentRoom(user); code != "" {
+			resp["room"] = map[string]string{"code": code, "game": rooms.GameID}
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) createRoom(w http.ResponseWriter, r *http.Request, user string) {
+	code, err := s.Rooms.Create(user)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"code": code})
+}
+
+func (s *Server) getRoom(w http.ResponseWriter, r *http.Request, user string) {
+	v, err := s.Rooms.View(user, r.PathValue("code"))
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+type actionBody struct {
+	To       string          `json:"to"`
+	Card     string          `json:"card"`
+	Cards    []string        `json:"cards"`
+	Clue     string          `json:"clue"`
+	Settings *dixit.Settings `json:"settings"`
+}
+
+func (s *Server) roomAction(w http.ResponseWriter, r *http.Request, user string) {
+	var body actionBody
+	if r.ContentLength != 0 {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+			writeError(w, http.StatusBadRequest, "请求格式错误")
+			return
+		}
+	}
+	code := r.PathValue("code")
+	m := s.Rooms
+	var err error
+	switch r.PathValue("action") {
+	case "join":
+		err = m.Join(user, code)
+	case "leave":
+		err = m.Leave(user, code)
+	case "dissolve":
+		err = m.Dissolve(user, code)
+	case "transfer":
+		err = m.Transfer(user, code, body.To)
+	case "settings":
+		if body.Settings == nil {
+			writeError(w, http.StatusBadRequest, "缺少设置")
+			return
+		}
+		err = m.UpdateSettings(user, code, *body.Settings)
+	case "start":
+		err = m.Start(user, code)
+	case "story":
+		err = m.Story(user, code, body.Card, body.Clue)
+	case "submit":
+		err = m.Submit(user, code, body.Cards)
+	case "vote":
+		err = m.Vote(user, code, body.Cards)
+	case "next":
+		err = m.Next(user, code)
+	case "reset":
+		err = m.Reset(user, code)
+	default:
+		writeError(w, http.StatusNotFound, "接口不存在")
+		return
+	}
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) roomSocket(w http.ResponseWriter, r *http.Request, user string) {
+	sub, err := s.Rooms.Subscribe(user, r.PathValue("code"))
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	defer s.Rooms.Unsubscribe(sub)
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: s.OriginPatterns})
+	if err != nil {
+		return
+	}
+	defer conn.CloseNow()
+
+	ctx := conn.CloseRead(r.Context())
+	ping := time.NewTicker(25 * time.Second)
+	defer ping.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ping.C:
+			pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			err := conn.Ping(pctx)
+			cancel()
+			if err != nil {
+				return
+			}
+		case msg, ok := <-sub.C:
+			if !ok {
+				conn.Close(websocket.StatusNormalClosure, "")
+				return
+			}
+			wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			err := conn.Write(wctx, websocket.MessageText, msg)
+			cancel()
+			if err != nil {
+				return
+			}
+		}
+	}
+}
+
+// static serves the built frontend with an index.html fallback for client
+// routes. Hashed assets are cached forever.
+func (s *Server) static(w http.ResponseWriter, r *http.Request) {
+	rel := strings.TrimPrefix(path.Clean(r.URL.Path), "/games")
+	rel = strings.TrimPrefix(rel, "/")
+	if rel != "" {
+		file := filepath.Join(s.WebDir, filepath.FromSlash(rel))
+		if info, err := os.Stat(file); err == nil && !info.IsDir() {
+			if strings.HasPrefix(rel, "assets/") {
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			}
+			http.ServeFile(w, r, file)
+			return
+		}
+		if path.Ext(rel) != "" {
+			http.NotFound(w, r)
+			return
+		}
+	}
+	w.Header().Set("Cache-Control", "no-cache")
+	http.ServeFile(w, r, filepath.Join(s.WebDir, "index.html"))
+}

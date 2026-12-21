@@ -1,0 +1,15 @@
+services:
+  games:
+    build: .
+    image: capubbs-games:latest
+    container_name: capubbs-games
+    restart: unless-stopped
+    env_file: .env
+    # Only the host's web server talks to the container.
+    ports:
+      - "127.0.0.1:${GAMES_PORT:-8090}:8090"
+    # Lets GAMES_DB_DSN reach a MySQL server on the host via host.docker.internal.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./cards:/app/cards:ro
