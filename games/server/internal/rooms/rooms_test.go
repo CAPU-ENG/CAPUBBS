@@ -37,9 +37,11 @@ func (s *memStore) SaveMatch(context.Context, string, string, time.Time, time.Ti
 	return nil
 }
 
-func newTestManager() (*Manager, *memStore) {
+func newTestManager() (*Manager, *memStore) { return newTestManagerBots(false) }
+
+func newTestManagerBots(allowBots bool) (*Manager, *memStore) {
 	st := &memStore{rooms: map[string][]byte{}}
-	return NewManager(cards.Placeholder(120, "/p/"), st, time.Hour, func(string, ...any) {}), st
+	return NewManager(cards.Placeholder(120, "/p/"), st, time.Hour, allowBots, func(string, ...any) {}), st
 }
 
 func must(t *testing.T, err error) {

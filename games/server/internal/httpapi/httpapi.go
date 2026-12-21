@@ -299,6 +299,10 @@ func (s *Server) roomAction(w http.ResponseWriter, r *http.Request, user string)
 			return
 		}
 		err = m.UpdateSettings(user, code, *body.Settings)
+	case "addbot":
+		err = m.AddBot(user, code)
+	case "removebot":
+		err = m.RemoveBot(user, code, body.To)
 	case "start":
 		err = m.Start(user, code)
 	case "story":

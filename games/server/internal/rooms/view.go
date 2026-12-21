@@ -20,6 +20,7 @@ type View struct {
 	Members    []MemberView   `json:"members"`
 	Settings   dixit.Settings `json:"settings"`
 	DeckSize   int            `json:"deckSize"`
+	AllowBots  bool           `json:"allowBots"`
 	MinPlayers int            `json:"minPlayers"`
 	MaxPlayers int            `json:"maxPlayers"`
 	Match      *MatchView     `json:"match"`
@@ -36,10 +37,12 @@ type MemberView struct {
 	Username string `json:"username"`
 	Role     Role   `json:"role"`
 	Online   bool   `json:"online"`
+	Bot      bool   `json:"bot,omitempty"`
 }
 
 type SeatView struct {
 	Username  string `json:"username"`
+	Bot       bool   `json:"bot,omitempty"`
 	Score     int    `json:"score"`
 	Left      bool   `json:"left"`
 	Online    bool   `json:"online"`
@@ -99,12 +102,13 @@ func (r *Room) view(user string) *View {
 		You:        YouView{Username: user, Seat: -1},
 		Settings:   r.Settings,
 		DeckSize:   r.mgr.deck.Len(),
+		AllowBots:  r.mgr.allowBots,
 		MinPlayers: dixit.MinPlayers,
 		MaxPlayers: dixit.MaxPlayers,
 		ServerNow:  time.Now().UnixMilli(),
 	}
 	for _, m := range r.Members {
-		v.Members = append(v.Members, MemberView{Username: m.Username, Role: m.Role, Online: r.online(m.Username)})
+		v.Members = append(v.Members, MemberView{Username: m.Username, Role: m.Role, Online: r.online(m.Username), Bot: m.Bot})
 		if m.Username == user {
 			v.You.Role = m.Role
 		}
@@ -164,7 +168,7 @@ func (r *Room) matchView(seat int) *MatchView {
 	}
 	t := g.Turn
 	for i, s := range g.Seats {
-		sv := SeatView{Username: s.Username, Score: s.Score, Left: s.Left, Online: r.online(s.Username)}
+		sv := SeatView{Username: s.Username, Bot: r.isBot(s.Username), Score: s.Score, Left: s.Left, Online: r.online(s.Username)}
 		if t != nil {
 			_, sv.Submitted = t.Submissions[i]
 			_, sv.Voted = t.Votes[i]

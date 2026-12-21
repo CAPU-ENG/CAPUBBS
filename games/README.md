@@ -35,6 +35,17 @@ games/
 - 转发登录时，论坛记录的来源 IP 是游戏服务的地址，而非玩家地址；
   api.php 只读 `REMOTE_ADDR`，在不改动 `api/` 的前提下无法透传。
 
+## 机器人（仅本地开发）
+
+`GAMES_ALLOW_BOTS=true` 时，房主可在大厅里添加机器人补满座位，一个人也能跑完整局。
+
+- 机器人名为 `机器人1`、`机器人2`…，只能在开局前增删，始终算在线。
+- 轮到机器人时，约 1.2 秒后自动行动：随机出牌、随机给一句线索、随机合法投票
+  （同样不会投给自己的牌；双票模式下有时只投一票）。
+- 揭晓后仍由房主点“下一回合”，或等揭晓时限自动推进。
+- 机器人不会成为房主；真人全部离开后房间直接解散。
+- 该选项默认关闭，线上不要开启。
+
 ## 规则实现
 
 - 3–10 人；开局随机决定首位说书人，之后按座位轮替，回到首位说书人记为一轮；总回合数 = 轮次 × 人数。
@@ -70,6 +81,7 @@ GAMES_DB_DSN="$(php -r 'require "config.php"; echo CAPUBBS_DB_USERNAME.":".CAPUB
 GAMES_AUTO_MIGRATE=true \
 GAMES_FORUM_API_URL=http://localhost:8080/api/api.php \
 GAMES_DIXIT_MANIFEST=../../tool/dixit-out/dixit.json \
+GAMES_ALLOW_BOTS=true \
 GAMES_ADDR=127.0.0.1:8090 go run -C games/server ./cmd/games
 ```
 
@@ -96,7 +108,28 @@ cd games/web && npm run typecheck
 | `GAMES_CARD_BASE` | 卡面 CDN 地址；与清单 `base` 同为空时由本服务直接提供图片 |
 | `GAMES_FORUM_API_URL` | 论坛账号接口地址，登录页依赖它；未设置时登录关闭 |
 | `GAMES_COOKIE_DOMAIN` | 会话 Cookie 域名（如 `chexie.net`），空则仅限当前主机 |
+| `GAMES_ALLOW_BOTS` | 允许房主添加机器人，仅本地开发使用，默认关闭 |
 | `GAMES_IDLE_MINUTES` | 无人在线的房间多久后关闭，默认 30 |
+
+## 卡面上传
+
+转换完成后用 `tool/dixit-upload.php` 上传到 COS（复用 `storage.php` 的签名与凭据）：
+
+```bash
+# 先试运行，确认文件名与前缀
+php tool/dixit-upload.php tool/dixit-out games/cards/dixit.json --dry-run
+
+# 先传几张检查地址是否可访问
+php tool/dixit-upload.php tool/dixit-out games/cards/dixit.json --limit=4
+
+# 确认无误后完整上传，并改写清单
+php tool/dixit-upload.php tool/dixit-out games/cards/dixit.json
+```
+
+文件名取内容 SHA-1 加后缀，与其他图片放在同一前缀下（默认
+`assets/images/posters/<年>/<月>/`，可用 `--prefix=` 指定），不单独建目录；
+同名即同内容，重复运行会跳过已存在的对象。上传成功后脚本会把清单中的
+`file`/`thumb` 改成哈希文件名并写入 `base`。
 
 ## 部署
 

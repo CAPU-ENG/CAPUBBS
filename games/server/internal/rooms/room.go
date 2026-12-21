@@ -34,6 +34,8 @@ const (
 type Member struct {
 	Username string `json:"username"`
 	Role     Role   `json:"role"`
+	// Bot marks a seat the server plays, available in development only.
+	Bot bool `json:"bot,omitempty"`
 }
 
 // Sub is one live connection. C carries the latest encoded message; older
@@ -65,6 +67,7 @@ type Room struct {
 	remaining time.Duration
 
 	timer      *time.Timer
+	botTimer   *time.Timer
 	timerGen   int
 	subs       map[*Sub]struct{}
 	lastActive time.Time
@@ -91,7 +94,10 @@ func (r *Room) playerCount() int {
 }
 
 func (r *Room) join(user string) error {
-	if r.member(user) >= 0 {
+	if i := r.member(user); i >= 0 {
+		if r.Members[i].Bot {
+			return errf(http.StatusConflict, "该名称已被房间内的机器人占用")
+		}
 		return nil
 	}
 	switch r.Status {
@@ -104,7 +110,7 @@ func (r *Room) join(user string) error {
 	default:
 		// Only seated players may come back into a match; others watch.
 		if r.Game != nil {
-			if seat := r.Game.SeatOf(user); seat >= 0 {
+			if seat := r.Game.SeatOf(user); seat >= 0 && !r.seatIsBot(seat) {
 				r.Game.SetLeft(seat, false)
 				r.Members = append(r.Members, Member{Username: user, Role: RolePlayer})
 				return nil
@@ -117,7 +123,7 @@ func (r *Room) join(user string) error {
 
 func (r *Room) leave(user string) error {
 	i := r.member(user)
-	if i < 0 {
+	if i < 0 || r.Members[i].Bot {
 		return errNotIn
 	}
 	r.Members = append(r.Members[:i], r.Members[i+1:]...)
@@ -128,7 +134,8 @@ func (r *Room) leave(user string) error {
 	}
 	r.mgr.release(user, r.Code)
 	r.closeSubs(user, "left")
-	if len(r.Members) == 0 {
+	// Bots never hold a room open on their own.
+	if r.humanCount() == 0 {
 		r.dissolve("empty")
 		return nil
 	}
@@ -140,7 +147,12 @@ func (r *Room) leave(user string) error {
 
 func (r *Room) nextHost() string {
 	for _, m := range r.Members {
-		if m.Role == RolePlayer {
+		if m.Role == RolePlayer && !m.Bot {
+			return m.Username
+		}
+	}
+	for _, m := range r.Members {
+		if !m.Bot {
 			return m.Username
 		}
 	}
@@ -264,6 +276,7 @@ func (r *Room) settle() {
 				r.deadline = now.Add(r.phaseDuration(g.Phase))
 			}
 			r.armTimer()
+			r.scheduleBots()
 			return
 		}
 	}
@@ -275,6 +288,7 @@ func (r *Room) stopTimer() {
 		r.timer.Stop()
 		r.timer = nil
 	}
+	r.stopBotTimer()
 }
 
 func (r *Room) armTimer() {
@@ -315,6 +329,7 @@ func (r *Room) resumeClock() {
 		r.deadline = minDeadline
 	}
 	r.armTimer()
+	r.scheduleBots()
 }
 
 func (r *Room) finish() {
@@ -390,6 +405,9 @@ func goneMessage(reason string) []byte {
 }
 
 func (r *Room) online(user string) bool {
+	if r.isBot(user) {
+		return true
+	}
 	for s := range r.subs {
 		if s.user == user {
 			return true

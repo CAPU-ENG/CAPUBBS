@@ -94,7 +94,11 @@ func main() {
 	}
 
 	idle := time.Duration(envInt("GAMES_IDLE_MINUTES", 30)) * time.Minute
-	mgr := rooms.NewManager(deck, st, idle, logf)
+	allowBots := envBool("GAMES_ALLOW_BOTS", false)
+	if allowBots {
+		logf("bots: enabled, hosts can fill seats with 机器人")
+	}
+	mgr := rooms.NewManager(deck, st, idle, allowBots, logf)
 	saved, err := st.LoadRooms(context.Background())
 	if err != nil {
 		log.Fatalf("load rooms: %v", err)

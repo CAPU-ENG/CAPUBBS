@@ -56,22 +56,27 @@ type Manager struct {
 	rooms    map[string]*Room
 	userRoom map[string]string
 
-	deck    *cards.Catalogue
-	persist Persister
-	idle    time.Duration
-	logf    func(string, ...any)
+	deck      *cards.Catalogue
+	persist   Persister
+	idle      time.Duration
+	allowBots bool
+	logf      func(string, ...any)
 }
 
-func NewManager(deck *cards.Catalogue, persist Persister, idle time.Duration, logf func(string, ...any)) *Manager {
+func NewManager(deck *cards.Catalogue, persist Persister, idle time.Duration, allowBots bool, logf func(string, ...any)) *Manager {
 	return &Manager{
-		rooms:    map[string]*Room{},
-		userRoom: map[string]string{},
-		deck:     deck,
-		persist:  persist,
-		idle:     idle,
-		logf:     logf,
+		rooms:     map[string]*Room{},
+		userRoom:  map[string]string{},
+		deck:      deck,
+		persist:   persist,
+		idle:      idle,
+		allowBots: allowBots,
+		logf:      logf,
 	}
 }
+
+// AllowBots reports whether development bots may be added.
+func (m *Manager) AllowBots() bool { return m.allowBots }
 
 func newRng() *mrand.Rand {
 	var seed [32]byte
@@ -249,6 +254,14 @@ func (m *Manager) UpdateSettings(user, code string, s dixit.Settings) error {
 	})
 }
 
+func (m *Manager) AddBot(user, code string) error {
+	return m.do(code, func(r *Room) error { return r.addBot(user) })
+}
+
+func (m *Manager) RemoveBot(user, code, name string) error {
+	return m.do(code, func(r *Room) error { return r.removeBot(user, name) })
+}
+
 func (m *Manager) Start(user, code string) error {
 	return m.do(code, func(r *Room) error { return r.start(user) })
 }
@@ -369,7 +382,9 @@ func (m *Manager) Restore(rows []store.RoomRow) {
 		m.mu.Lock()
 		m.rooms[r.Code] = r
 		for _, mem := range r.Members {
-			m.userRoom[mem.Username] = r.Code
+			if !mem.Bot {
+				m.userRoom[mem.Username] = r.Code
+			}
 		}
 		m.mu.Unlock()
 		r.mu.Lock()

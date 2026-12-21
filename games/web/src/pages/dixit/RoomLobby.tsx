@@ -34,12 +34,25 @@ export default function RoomLobby({ view, run, busy, setConfirm }: Props) {
               <span className="member-name">{m.username}</span>
               {m.username === view.host && <span className="tag brand">房主</span>}
               {m.username === view.you.username && <span className="tag">我</span>}
-              {isHost && m.username !== view.you.username && (
+              {m.bot && <span className="tag">机器人</span>}
+              {isHost && m.bot && (
+                <button className="link-btn" onClick={() => void run('removebot', { to: m.username })}>移除</button>
+              )}
+              {isHost && !m.bot && m.username !== view.you.username && (
                 <button className="link-btn" onClick={() => transfer(m.username)}>转让房主</button>
               )}
             </li>
           ))}
         </ul>
+        {isHost && view.allowBots && (
+          <button
+            className="btn add-bot"
+            disabled={busy || players.length >= view.maxPlayers}
+            onClick={() => void run('addbot')}
+          >
+            添加机器人
+          </button>
+        )}
         {spectators.length > 0 && (
           <>
             <h3 className="sub-title">观战</h3>

@@ -334,6 +334,8 @@ h1, h2, h3, p { margin: 0; }
 }
 .tag.brand { background: var(--brand-soft); border-color: transparent; color: var(--brand-strong); }
 
+.add-bot { width: 100%; margin-top: 10px; min-height: 40px; font-size: 0.875rem; }
+
 .setting-row { display: flex; align-items: center; justify-content: space-between; min-height: 48px; border-bottom: 1px solid var(--line); gap: 12px; }
 .setting-row:last-child { border-bottom: 0; }
 .setting-label { font-size: 0.9375rem; }

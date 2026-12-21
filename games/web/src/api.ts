@@ -29,6 +29,7 @@ export interface Card {
 
 export interface SeatView {
   username: string;
+  bot?: boolean;
   score: number;
   left: boolean;
   online: boolean;
@@ -92,9 +93,10 @@ export interface RoomView {
   host: string;
   status: RoomStatus;
   you: { username: string; role: Role; seat: number };
-  members: { username: string; role: Role; online: boolean }[];
+  members: { username: string; role: Role; online: boolean; bot?: boolean }[];
   settings: Settings;
   deckSize: number;
+  allowBots: boolean;
   minPlayers: number;
   maxPlayers: number;
   match: MatchView | null;
