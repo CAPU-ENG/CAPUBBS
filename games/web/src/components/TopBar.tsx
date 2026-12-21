@@ -7,9 +7,10 @@ interface Props {
   me?: Me;
   back?: string;
   right?: ReactNode;
+  onUserClick?: () => void;
 }
 
-export default function TopBar({ title, me, back, right }: Props) {
+export default function TopBar({ title, me, back, right, onUserClick }: Props) {
   return (
     <header className="topbar">
       {back ? (
@@ -20,7 +21,16 @@ export default function TopBar({ title, me, back, right }: Props) {
         </button>
       ) : null}
       <h1 className="topbar-title">{title}</h1>
-      <div className="topbar-right">{right ?? (me?.username ? <span className="user-chip">{me.username}</span> : null)}</div>
+      <div className="topbar-right">
+        {right ??
+          (me?.username ? (
+            onUserClick ? (
+              <button className="user-chip" onClick={onUserClick}>{me.username}</button>
+            ) : (
+              <span className="user-chip">{me.username}</span>
+            )
+          ) : null)}
+      </div>
     </header>
   );
 }

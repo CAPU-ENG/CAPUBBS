@@ -56,19 +56,25 @@ func (c *Catalogue) add(card Card) error {
 }
 
 // Load reads a manifest. baseOverride, when set, replaces the manifest's base
-// URL (handy for pointing at a different CDN domain).
-func Load(path, baseOverride string) (*Catalogue, error) {
+// URL (handy for pointing at a different CDN domain). With no base anywhere,
+// cards fall back to localPrefix, served by this process from the manifest's
+// own directory; the second result reports that case.
+func Load(path, baseOverride, localPrefix string) (*Catalogue, bool, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var m manifestFile
 	if err := json.Unmarshal(raw, &m); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", path, err)
+		return nil, false, fmt.Errorf("parse %s: %w", path, err)
 	}
-	base := m.Base
+	base := strings.TrimSpace(m.Base)
 	if baseOverride != "" {
 		base = baseOverride
+	}
+	local := base == ""
+	if local {
+		base = localPrefix
 	}
 	base = strings.TrimRight(base, "/") + "/"
 	c := &Catalogue{cards: map[string]Card{}}
@@ -78,10 +84,10 @@ func Load(path, baseOverride string) (*Catalogue, error) {
 			thumb = e.File
 		}
 		if err := c.add(Card{ID: e.ID, Src: base + e.File, Thumb: base + thumb}); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
-	return c, nil
+	return c, local, nil
 }
 
 // Placeholder builds n generated cards served by PlaceholderHandler, for local

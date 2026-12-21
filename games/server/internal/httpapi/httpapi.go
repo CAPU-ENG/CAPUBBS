@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -25,9 +26,11 @@ import (
 
 type Server struct {
 	Auth           *auth.Authenticator
+	Forum          *auth.Forum
 	Rooms          *rooms.Manager
+	CardDir        string
 	WebDir         string
-	ForumURL       string // base for the forum login link; "" = same origin
+	CookieDomain   string // shared cookie domain, e.g. chexie.net; "" = host only
 	OriginPatterns []string
 	Placeholders   bool
 	Logf           func(string, ...any)
@@ -37,10 +40,15 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "ok") })
 	mux.HandleFunc("GET /games/api/me", s.me)
+	mux.HandleFunc("POST /games/api/login", s.login)
+	mux.HandleFunc("POST /games/api/logout", s.logout)
 	mux.HandleFunc("POST /games/api/dixit/rooms", s.user(s.createRoom))
 	mux.HandleFunc("GET /games/api/dixit/rooms/{code}", s.user(s.getRoom))
 	mux.HandleFunc("POST /games/api/dixit/rooms/{code}/{action}", s.user(s.roomAction))
 	mux.HandleFunc("GET /games/ws/dixit/{code}", s.user(s.roomSocket))
+	if s.CardDir != "" {
+		mux.Handle("GET /games/cards/", http.StripPrefix("/games/cards/", cardFileServer(s.CardDir)))
+	}
 	if s.Placeholders {
 		mux.HandleFunc("GET /games/api/dixit/placeholder/{name}", cards.PlaceholderHandler)
 	}
@@ -111,12 +119,8 @@ func (s *Server) user(h userHandler) http.HandlerFunc {
 	}
 }
 
-func (s *Server) loginURL() string {
-	return strings.TrimRight(s.ForumURL, "/") + "/bbs/login"
-}
-
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
-	resp := map[string]any{"username": nil, "room": nil, "loginUrl": s.loginURL(), "forumUrl": strings.TrimRight(s.ForumURL, "/") + "/bbs/"}
+	resp := map[string]any{"username": nil, "room": nil, "canLogin": s.Forum.Configured()}
 	user, err := s.Auth.User(r)
 	if err != nil && !errors.Is(err, auth.ErrNotLoggedIn) {
 		s.Logf("auth: %v", err)
@@ -130,6 +134,117 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+type loginBody struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+// clientKey identifies the caller for login throttling.
+func clientKey(r *http.Request) string {
+	if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
+		return strings.TrimSpace(strings.Split(fwd, ",")[0])
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+// login signs in against the forum account service and sets the shared token
+// cookie on this origin, so the game platform never sends users to the forum.
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	if !sameOrigin(r) {
+		writeError(w, http.StatusForbidden, "来源不受信任")
+		return
+	}
+	var body loginBody
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式错误")
+		return
+	}
+	body.Username = strings.TrimSpace(body.Username)
+	if body.Username == "" || body.Password == "" {
+		writeError(w, http.StatusBadRequest, "请输入 ID 和密码")
+		return
+	}
+	token, err := s.Forum.Login(r.Context(), clientKey(r), body.Username, body.Password, r.UserAgent())
+	switch {
+	case err == nil:
+	case errors.Is(err, auth.ErrRateLimited):
+		writeError(w, http.StatusTooManyRequests, err.Error())
+		return
+	case errors.Is(err, auth.ErrNoEndpoint):
+		writeError(w, http.StatusServiceUnavailable, "未配置账号服务")
+		return
+	default:
+		var failed *auth.LoginFailed
+		if errors.As(err, &failed) {
+			writeError(w, http.StatusUnauthorized, failed.Msg)
+			return
+		}
+		s.Logf("login: %v", err)
+		writeError(w, http.StatusServiceUnavailable, "暂时无法连接账号服务")
+		return
+	}
+	http.SetCookie(w, s.tokenCookie(r, token, int(auth.TokenLifetime/time.Second)))
+	writeJSON(w, http.StatusOK, map[string]string{"username": body.Username})
+}
+
+func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	if !sameOrigin(r) {
+		writeError(w, http.StatusForbidden, "来源不受信任")
+		return
+	}
+	if token := auth.Token(r); token != "" {
+		if err := s.Forum.Logout(r.Context(), token, r.UserAgent()); err != nil {
+			s.Logf("logout: %v", err)
+		}
+		s.Auth.Forget(token)
+	}
+	http.SetCookie(w, s.tokenCookie(r, "", -1))
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// tokenCookie mirrors the attributes the forum uses for its session cookie so
+// both front ends share one session.
+func (s *Server) tokenCookie(r *http.Request, token string, maxAge int) *http.Cookie {
+	secure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	c := &http.Cookie{
+		Name:     "token",
+		Value:    token,
+		Path:     "/",
+		MaxAge:   maxAge,
+		Secure:   secure,
+		SameSite: http.SameSiteLaxMode,
+	}
+	if s.CookieDomain != "" {
+		host := r.Host
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		host = strings.ToLower(host)
+		if host == s.CookieDomain || strings.HasSuffix(host, "."+s.CookieDomain) {
+			c.Domain = s.CookieDomain
+		}
+	}
+	return c
+}
+
+// cardFileServer serves converted card images when no CDN base is configured.
+func cardFileServer(dir string) http.Handler {
+	fs := http.FileServer(http.Dir(dir))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Serve files only: never a directory listing.
+		if r.URL.Path == "" || strings.HasSuffix(r.URL.Path, "/") || path.Ext(r.URL.Path) == "" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		fs.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) createRoom(w http.ResponseWriter, r *http.Request, user string) {

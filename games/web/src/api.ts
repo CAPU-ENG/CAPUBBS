@@ -1,3 +1,5 @@
+import { md5LegacyStringHex } from './md5';
+
 export type Role = 'player' | 'spectator';
 export type RoomStatus = 'lobby' | 'playing' | 'finished';
 export type Phase = 'story' | 'submit' | 'vote' | 'reveal' | 'finished';
@@ -5,8 +7,7 @@ export type Phase = 'story' | 'submit' | 'vote' | 'reveal' | 'finished';
 export interface Me {
   username: string | null;
   room: { code: string; game: string } | null;
-  loginUrl: string;
-  forumUrl: string;
+  canLogin: boolean;
 }
 
 export interface Settings {
@@ -127,6 +128,9 @@ async function request<T>(method: 'GET' | 'POST', path: string, body?: unknown):
 
 export const api = {
   me: () => request<Me>('GET', '/me'),
+  login: (username: string, password: string) =>
+    request<{ username: string }>('POST', '/login', { username, password: md5LegacyStringHex(password) }),
+  logout: () => request<{ ok: true }>('POST', '/logout', {}),
   createRoom: () => request<{ code: string }>('POST', '/dixit/rooms'),
   room: (code: string) => request<RoomView>('GET', `/dixit/rooms/${code}`),
   action: (code: string, action: string, body: Record<string, unknown> = {}) =>

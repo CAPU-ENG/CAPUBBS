@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, type Me } from './api';
 import { matchRoute, navigate, usePath } from './router';
 import HomePage from './pages/HomePage';
+import LoginPage from './pages/LoginPage';
 import DixitLobbyPage from './pages/DixitLobbyPage';
 import DixitRoomPage from './pages/DixitRoomPage';
 
@@ -39,17 +40,19 @@ export default function App() {
   if (!me) return <main className="page center"><span className="spinner" /></main>;
 
   if (!me.username) {
-    return (
-      <main className="page center">
-        <h1 className="brand-title">游戏</h1>
-        <a className="btn primary wide" href={me.loginUrl}>登录论坛账号</a>
-      </main>
-    );
+    if (!me.canLogin) {
+      return (
+        <main className="page center">
+          <p className="muted">账号服务未配置</p>
+        </main>
+      );
+    }
+    return <LoginPage onSignedIn={refreshMe} />;
   }
 
   switch (route.name) {
     case 'home':
-      return <HomePage me={me} />;
+      return <HomePage me={me} onSignedOut={refreshMe} />;
     case 'dixit':
       return <DixitLobbyPage me={me} />;
     case 'dixitRoom':

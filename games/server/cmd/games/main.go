@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -73,10 +74,18 @@ func main() {
 
 	var deck *cards.Catalogue
 	placeholders := false
+	cardDir := ""
 	if manifest := env("GAMES_DIXIT_MANIFEST", ""); manifest != "" {
-		deck, err = cards.Load(manifest, env("GAMES_CARD_BASE", ""))
+		local := false
+		deck, local, err = cards.Load(manifest, env("GAMES_CARD_BASE", ""), "/games/cards/")
 		if err != nil {
 			log.Fatalf("cards: %v", err)
+		}
+		if local {
+			cardDir = filepath.Dir(manifest)
+			logf("cards: no CDN base configured, serving %d cards from %s", deck.Len(), cardDir)
+		} else {
+			logf("cards: %d cards", deck.Len())
 		}
 	} else {
 		placeholders = true
@@ -99,6 +108,11 @@ func main() {
 	go st.Run(storeCtx, rooms.GameID, logf)
 	go mgr.RunJanitor(ctx)
 
+	forumAPI := env("GAMES_FORUM_API_URL", "")
+	if forumAPI == "" {
+		logf("login: GAMES_FORUM_API_URL is not set, sign-in is disabled")
+	}
+
 	var origins []string
 	if v := env("GAMES_ORIGIN_PATTERNS", ""); v != "" {
 		origins = strings.Split(v, ",")
@@ -107,7 +121,9 @@ func main() {
 		Auth:           auth.New(db),
 		Rooms:          mgr,
 		WebDir:         env("GAMES_WEB_DIR", "../web/dist"),
-		ForumURL:       env("GAMES_FORUM_URL", ""),
+		Forum:          auth.NewForum(forumAPI),
+		CardDir:        cardDir,
+		CookieDomain:   strings.ToLower(strings.TrimPrefix(env("GAMES_COOKIE_DOMAIN", ""), ".")),
 		OriginPatterns: origins,
 		Placeholders:   placeholders,
 		Logf:           logf,

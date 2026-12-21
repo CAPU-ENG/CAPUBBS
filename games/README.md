@@ -1,6 +1,6 @@
 # 游戏平台（/games）
 
-独立于论坛的游戏平台，入口 `https://chexie.net/games/`。账号直接沿用论坛登录态（`token` Cookie），首个游戏为《纸言片语》。
+独立于论坛的游戏平台，入口 `https://chexie.net/games/`。平台自带登录页，账号与论坛同一套（共用 `token` Cookie），不跳转到论坛页面；首个游戏为《纸言片语》。
 
 整个平台是一个 Go 服务，同时提供前端页面、JSON 接口和 WebSocket，打包为一个 Docker 容器。Web 服务器只需把 `/games` 整段转发给容器，不参与论坛的新旧分流。
 
@@ -11,7 +11,7 @@ games/
 │   └── internal/
 │       ├── dixit/           纸言片语规则（纯状态机，含单元测试）
 │       ├── rooms/           房间：成员、房主、计时、暂停、可见性裁剪、推送
-│       ├── auth/            论坛 token → 用户名（只读 userinfo）
+│       ├── auth/            论坛 token → 用户名（只读 userinfo）、登录转发
 │       ├── store/           MySQL 持久化（房间快照、对局结果）与建表 SQL
 │       ├── cards/           卡牌清单与本地占位卡
 │       └── httpapi/         HTTP / WebSocket / 静态文件
@@ -21,6 +21,19 @@ games/
 ├── docker-compose.yml
 └── .env.example
 ```
+
+## 账号
+
+- 平台在 `/games` 内提供自己的登录页，不跳转 `/bbs`。
+- 前端按论坛同样的方式散列口令后提交，服务端把登录请求转发给论坛账号接口
+  （`GAMES_FORUM_API_URL`），再把返回的 token 写成与论坛一致的 Cookie
+  （`path=/`、`SameSite=Lax`、HTTPS 下带 `Secure`、可选 `GAMES_COOKIE_DOMAIN`）。
+  因此一次登录在 `/games` 与论坛之间通用，游戏服务也不会写入论坛表。
+- 登录失败的提示直接来自论坛接口；同一来源 5 分钟内最多 10 次尝试。
+- 退出登录会清除本站 Cookie，并调用论坛的 `logout`。与论坛一致，token 本身
+  在有效期内仍可用，只是不再随浏览器发送。
+- 转发登录时，论坛记录的来源 IP 是游戏服务的地址，而非玩家地址；
+  api.php 只读 `REMOTE_ADDR`，在不改动 `api/` 的前提下无法透传。
 
 ## 规则实现
 
@@ -52,14 +65,17 @@ php -c php.ini -S localhost:8080 router.php
 # 2. 前端构建
 cd games/web && npm install && npm run build
 
-# 3. 游戏服务（数据库连接按本地 config.php 填写）
-cd games/server
-GAMES_DB_DSN='root:密码@tcp(127.0.0.1:3306)/capubbs?charset=utf8mb4' \
-GAMES_AUTO_MIGRATE=true GAMES_FORUM_URL=http://localhost:8080 \
-GAMES_ADDR=127.0.0.1:8090 go run ./cmd/games
+# 3. 游戏服务（数据库连接直接取自本地 config.php）
+GAMES_DB_DSN="$(php -r 'require "config.php"; echo CAPUBBS_DB_USERNAME.":".CAPUBBS_DB_PASSWORD."@tcp(127.0.0.1:3306)/capubbs?charset=utf8mb4";')" \
+GAMES_AUTO_MIGRATE=true \
+GAMES_FORUM_API_URL=http://localhost:8080/api/api.php \
+GAMES_DIXIT_MANIFEST=../../tool/dixit-out/dixit.json \
+GAMES_ADDR=127.0.0.1:8090 go run -C games/server ./cmd/games
 ```
 
-先在 `http://localhost:8080/bbs/login` 登录，再打开 `http://localhost:8090/games/`。改前端时可用 `npm run dev`（`http://localhost:5180/games/`，接口代理到 8090）。
+打开 `http://localhost:8090/games/` 并在平台自己的登录页登录即可。改前端时可用 `npm run dev`（`http://localhost:5180/games/`，接口代理到 8090）。
+
+卡面需要先用 `tool/dixit-cards.py` 转换到 `tool/dixit-out/`（见 `cards/README.md`）；未配置清单时服务使用 120 张生成的占位卡。
 
 测试：
 
@@ -67,8 +83,6 @@ GAMES_ADDR=127.0.0.1:8090 go run ./cmd/games
 cd games/server && go test -race ./...
 cd games/web && npm run typecheck
 ```
-
-未配置卡牌清单时，服务使用 120 张生成的占位卡（`/games/api/dixit/placeholder/*.svg`）。
 
 ## 配置
 
@@ -79,8 +93,9 @@ cd games/web && npm run typecheck
 | `GAMES_DB_DSN` | MySQL 连接，需能读 `userinfo`、读写 `games_*` 表 |
 | `GAMES_AUTO_MIGRATE` | 启动时建表（`server/internal/store/schema.sql`） |
 | `GAMES_DIXIT_MANIFEST` | 卡牌清单路径，空则使用占位卡 |
-| `GAMES_CARD_BASE` | 覆盖清单中的 CDN 地址 |
-| `GAMES_FORUM_URL` | 登录链接所在的论坛地址，空为同站 |
+| `GAMES_CARD_BASE` | 卡面 CDN 地址；与清单 `base` 同为空时由本服务直接提供图片 |
+| `GAMES_FORUM_API_URL` | 论坛账号接口地址，登录页依赖它；未设置时登录关闭 |
+| `GAMES_COOKIE_DOMAIN` | 会话 Cookie 域名（如 `chexie.net`），空则仅限当前主机 |
 | `GAMES_IDLE_MINUTES` | 无人在线的房间多久后关闭，默认 30 |
 
 ## 部署
@@ -119,11 +134,13 @@ location /games {
 
 ## 接口
 
-所有接口都需要论坛登录 Cookie。写操作为 `POST` + JSON，跨站来源一律拒绝。
+除 `me`、`login` 外，所有接口都需要登录 Cookie。写操作为 `POST` + JSON，跨站来源一律拒绝。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/games/api/me` | 当前用户、所在房间、登录地址 |
+| GET | `/games/api/me` | 当前用户、所在房间、是否可登录 |
+| POST | `/games/api/login` | `{username, password}`，password 为与论坛一致的 MD5；成功后下发会话 Cookie |
+| POST | `/games/api/logout` | 退出登录并清除 Cookie |
 | POST | `/games/api/dixit/rooms` | 创建房间，返回 `code` |
 | GET | `/games/api/dixit/rooms/{code}` | 房间视图（按查看者裁剪） |
 | POST | `/games/api/dixit/rooms/{code}/{action}` | `join` `leave` `dissolve` `transfer{to}` `settings{settings}` `start` `story{card,clue}` `submit{cards}` `vote{cards}` `next` `reset` |
