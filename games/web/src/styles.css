@@ -787,13 +787,17 @@ button.seat-circle:active { background: var(--brand-soft); }
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
 }
 .card-mark.story { color: var(--gold); font-size: 0.875rem; }
+.clue-dialog { display: flex; flex-direction: column; gap: 12px; width: min(100%, 380px); padding: 16px; }
+/* The full card, as large as the screen allows above the input. */
 .dialog-card {
-  width: 120px;
+  width: min(100%, calc((100dvh - 230px) * 2 / 3));
   aspect-ratio: var(--card-ratio);
   object-fit: cover;
-  border-radius: var(--radius-sm);
-  margin: 0 auto 12px;
+  border-radius: var(--radius);
+  margin: 0 auto;
+  background: var(--line);
 }
+.clue-dialog .clue-input { min-height: 44px; }
 
 /* Fan-shaped hand: big cards that run off the bottom of the screen */
 .match-action { flex: none; display: flex; justify-content: center; gap: 8px; padding: 6px 0 2px; }

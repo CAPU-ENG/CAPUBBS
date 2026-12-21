@@ -324,19 +324,30 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
 
       {clueOpen && stagedCards[0] && (
         <div className="overlay" role="presentation" onClick={() => setClueOpen(false)}>
-          <div className="dialog" role="dialog" aria-modal="true" aria-label="写描述" onClick={(e) => e.stopPropagation()}>
-            <img className="dialog-card" src={stagedCards[0].thumb} alt="" draggable={false} />
-            <textarea
+          <form
+            className="dialog clue-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label="写描述"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!busy && clue.trim()) void commit();
+            }}
+          >
+            <img className="dialog-card" src={stagedCards[0].src} alt="" draggable={false} />
+            <input
               className="input clue-input"
               value={clue}
               maxLength={60}
-              rows={2}
               autoFocus
+              enterKeyHint="done"
               placeholder="用一句话描述这张牌"
               onChange={(e) => setClue(e.target.value)}
             />
             <div className="dialog-actions">
               <button
+                type="button"
                 className="btn"
                 onClick={() => {
                   setStaged([]);
@@ -345,11 +356,11 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
               >
                 换一张
               </button>
-              <button className="btn primary" disabled={busy || clue.trim().length === 0} onClick={() => void commit()}>
+              <button type="submit" className="btn primary" disabled={busy || clue.trim().length === 0}>
                 确认
               </button>
             </div>
-          </div>
+          </form>
         </div>
       )}
 
