@@ -749,6 +749,7 @@ button.seat-circle:active { background: var(--brand-soft); }
 @keyframes dealt { from { transform: translateY(-14px) scale(0.9); opacity: 0; } }
 
 .lobby-board .table-area {
+  align-self: center;
   justify-content: center;
   gap: 4px;
   min-height: 150px;
