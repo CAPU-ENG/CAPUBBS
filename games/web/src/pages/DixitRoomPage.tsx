@@ -9,6 +9,7 @@ import RankingSheet from '../components/RankingSheet';
 import RoomLobby from './dixit/RoomLobby';
 import RoomMatch from './dixit/RoomMatch';
 import RoomFinished from './dixit/RoomFinished';
+import HistorySheet from './dixit/HistorySheet';
 
 const goneText: Record<GoneReason, string> = {
   dissolved: '房间已解散',
@@ -41,6 +42,7 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
   const [rulesOpen, setRulesOpen] = useState(false);
   const [rankingOpen, setRankingOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   useEffect(() => {
     if (!toast) return;
@@ -49,7 +51,10 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
   }, [toast]);
 
   useEffect(() => {
-    if (gone) onLeft();
+    if (!gone) return;
+    onLeft();
+    // Leaving or a dissolved room needs no stop in between: back to the game page.
+    if (gone === 'dissolved' || gone === 'left') navigate('/games/dixit', true);
   }, [gone, onLeft]);
 
   const run: RunAction = useCallback(
@@ -71,10 +76,6 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
   const copyInvite = async () => {
     const url = `${window.location.origin}${roomPath(code)}`;
     try {
-      if (navigator.share && /Mobi|Android|iPhone/i.test(navigator.userAgent)) {
-        await navigator.share({ title: '纸言片语', url });
-        return;
-      }
       await navigator.clipboard.writeText(url);
       setToast('邀请链接已复制');
     } catch {
@@ -82,6 +83,7 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
     }
   };
 
+  if (gone === 'dissolved' || gone === 'left') return null;
   if (gone) {
     return (
       <main className="page">
@@ -148,6 +150,8 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
     }
   };
   const seated = view.you.slot >= 0;
+  // In a match the bar takes the colour of the current phase.
+  const tone = view.status === 'playing' && view.match ? `tone tone-${view.match.paused ? 'paused' : view.match.phase}` : undefined;
 
   return (
     <main className={`page room-page status-${view.status}`}>
@@ -155,8 +159,18 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
         title="纸言片语"
         back="/games/dixit"
         live={connected}
+        className={tone}
         right={
           <span className="topbar-actions">
+            {view.match && (
+              <button className="icon-btn" aria-label="记录" onClick={() => setHistoryOpen(true)}>
+                <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1" />
+                  <path d="M3.5 4.5v4h4" />
+                  <path d="M12 7.5V12l3 2" />
+                </svg>
+              </button>
+            )}
             {view.match && (
               <button className="icon-btn" aria-label="比分" onClick={() => setRankingOpen(true)}>
                 <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -236,6 +250,7 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
           </section>
         </div>
       )}
+      {historyOpen && view.match && <HistorySheet match={view.match} onClose={() => setHistoryOpen(false)} />}
       {rulesOpen && <RulesSheet onClose={() => setRulesOpen(false)} />}
       {rankingOpen && view.match && (
         <RankingSheet match={view.match} slots={view.slots} onClose={() => setRankingOpen(false)} />

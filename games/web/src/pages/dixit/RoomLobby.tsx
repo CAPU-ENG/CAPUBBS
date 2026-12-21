@@ -32,8 +32,9 @@ export default function RoomLobby({ view, run, busy, onInvite, onPick }: Props) 
         </div>
         <div className="table-area lobby-table">
           <p className="room-code-label">房间码</p>
-          <button className="room-code" onClick={onInvite}>{view.code}</button>
+          <p className="room-code">{view.code}</p>
           <p className="seat-count">{seated.length}/{view.maxPlayers} 人</p>
+          <button className="btn copy-link" onClick={onInvite}>复制房间链接</button>
         </div>
         <div className="seat-column">
           {view.slots.slice(5, 10).map((slot) => (

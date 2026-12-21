@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { MatchView } from '../../api';
 import CardViewer, { type ViewerItem } from '../../components/CardViewer';
+import CardCaption from '../../components/CardCaption';
 import { outcomeText } from './labels';
 
 interface Props {
@@ -12,6 +13,9 @@ export default function HistorySheet({ match, onClose }: Props) {
   const [open, setOpen] = useState<number | null>(null);
   const [viewing, setViewing] = useState<{ turn: number; index: number } | null>(null);
   const name = (i?: number) => (i === undefined ? '' : match.seats[i]?.username ?? '');
+  // Place numbers follow where each player sits now, so the record always
+  // matches the table in front of you.
+  const place = (i?: number) => (i === undefined || i < 0 ? '' : `${match.seatSlots?.[i] ?? i + 1}`);
   const turns = [...match.history].reverse();
 
   const viewerItems = (turn: number): ViewerItem[] =>
@@ -19,8 +23,8 @@ export default function HistorySheet({ match, onClose }: Props) {
       card: t.card,
       caption: (
         <>
-          <strong>{t.isStory ? '主角卡 · ' : ''}{name(t.owner)}</strong>
-          {t.voters && t.voters.length > 0 && <span> ← {t.voters.map(name).join('、')}</span>}
+          <strong>{t.isStory ? '★ ' : ''}{place(t.owner)} 号</strong>
+          {t.voters && t.voters.length > 0 && <span> ← {t.voters.map((v) => `${place(v)} 号`).join('、')}</span>}
         </>
       ),
     }));
@@ -43,13 +47,13 @@ export default function HistorySheet({ match, onClose }: Props) {
                   {story ? <img className="mini-card" src={story.card.thumb} alt="" /> : <span className="mini-card empty" />}
                   <span className="history-main">
                     <span className="history-meta">
-                      {h.index + 1} · {name(h.storyteller)}
+                      {h.index + 1} · {place(h.storyteller)} 号 {name(h.storyteller)}
                       {outcomeText[h.outcome] && <span className={`outcome outcome-${h.outcome}`}>{outcomeText[h.outcome]}</span>}
                     </span>
                     <span className="history-clue">{h.clue ? `「${h.clue}」` : '—'}</span>
                     {gains.length > 0 && (
                       <span className="history-gains">
-                        {gains.map(({ d, i }) => `${name(i)} +${d}`).join('　')}
+                        {gains.map(({ d, i }) => `${place(i)} 号 +${d}`).join('　')}
                       </span>
                     )}
                   </span>
@@ -59,10 +63,8 @@ export default function HistorySheet({ match, onClose }: Props) {
                     {h.table.map((t, i) => (
                       <button key={t.card.id} className={`card-tile ${t.isStory ? 'story' : ''}`} onClick={() => setViewing({ turn: h.index, index: i })}>
                         <img src={t.card.thumb} alt="" loading="lazy" />
-                        <span className="card-caption">
-                          <span className="owner">{t.isStory ? '★ ' : ''}{name(t.owner)}</span>
-                          {t.voters && t.voters.length > 0 && <span className="votes">{t.voters.length} 票</span>}
-                        </span>
+                        {t.isStory && <span className="card-mark story">★</span>}
+                        <CardCaption owner={place(t.owner)} voters={(t.voters ?? []).map((v) => place(v))} />
                       </button>
                     ))}
                   </div>

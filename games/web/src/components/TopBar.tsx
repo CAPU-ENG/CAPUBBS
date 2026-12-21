@@ -10,15 +10,16 @@ interface Props {
   immersive?: boolean;
   /** Connection state shown as a breathing dot left of the account name. */
   live?: boolean;
+  className?: string;
 }
 
 // TopBar keeps the account chip in the same place on every screen, so moving
 // between them never shifts it.
-export default function TopBar({ title, back, right, immersive, live }: Props) {
+export default function TopBar({ title, back, right, immersive, live, className }: Props) {
   const { me, signOut } = useSession();
 
   return (
-    <header className={`topbar${immersive ? ' immersive' : ''}${back ? '' : ' no-back'}`}>
+    <header className={`topbar${immersive ? ' immersive' : ''}${back ? '' : ' no-back'}${className ? ` ${className}` : ''}`}>
       {back && (
         <button className="icon-btn" aria-label="返回" onClick={() => navigate(back)}>
           <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">

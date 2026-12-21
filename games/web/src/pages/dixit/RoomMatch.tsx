@@ -2,11 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Card, MatchView, RoomView, SlotView, TableView } from '../../api';
 import CardPeek from '../../components/CardPeek';
 import SeatSpot from '../../components/SeatSpot';
-import TableLayout from '../../components/TableCards';
+import TableLayout, { useTableFit } from '../../components/TableCards';
+import CardCaption from '../../components/CardCaption';
 import { usePeek } from '../../usePeek';
 import { useNow } from '../../useRoom';
 import type { RunAction } from '../DixitRoomPage';
-import HistorySheet from './HistorySheet';
 import { outcomeText } from './labels';
 
 interface Props {
@@ -33,9 +33,9 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
   const [clueOpen, setClueOpen] = useState(false);
   const [drag, setDrag] = useState<{ dx: number; dy: number; over: boolean } | null>(null);
   const overTable = useRef(false);
-  const [historyOpen, setHistoryOpen] = useState(false);
   const tableRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const cardsRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setStaged([]);
@@ -171,24 +171,31 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
     (n, s, i) => n + (i === match.storyteller ? (match.clue ? 1 : 0) : s.submitted ? match.cardsPerListener : 0),
     0,
   );
-  const backs = Array.from({ length: playedCount }, (_, i) => i);
   const showTable = match.phase === 'vote' || match.phase === 'reveal';
+  // Before the reveal the table shows face-down cards plus your own cards
+  // waiting to be confirmed, all at the same size.
+  type Slot = { kind: 'back'; key: number } | { kind: 'pending'; card: Card };
+  const early: Slot[] = [
+    ...Array.from({ length: playedCount }, (_, key) => ({ kind: 'back' as const, key })),
+    ...stagedCards.map((card) => ({ kind: 'pending' as const, card })),
+  ];
+  const fit = useTableFit(cardsRef, showTable ? match.table.length : early.length);
 
   const left = view.slots.slice(0, 5);
   const right = view.slots.slice(5, 10);
 
   return (
     <>
-      <section className={`phase-banner phase-${match.phase}${match.paused ? ' paused' : ''}`}>
-        <Hourglass running={!match.paused && secondsLeft > 0} />
-        <span className="phase-name">{match.paused ? '已暂停' : phaseText[match.phase] ?? ''}</span>
-        {secondsLeft > 0 && (
-          <span className={`phase-time${secondsLeft <= 10 && !match.paused ? ' urgent' : ''}`}>剩余 {secondsLeft} 秒</span>
-        )}
-        <span className="phase-progress">
-          第 {match.round}/{match.totalRounds} 轮 · {Math.min(match.turnIndex + 1, match.totalTurns)}/{match.totalTurns}
+      <section className={`phase-banner tone-${match.paused ? 'paused' : match.phase}`}>
+        <span className="phase-side">第 {match.round}/{match.totalRounds} 轮</span>
+        <span className="phase-center">
+          <Hourglass running={!match.paused && secondsLeft > 0} />
+          <span className="phase-name">{match.paused ? '已暂停' : phaseText[match.phase] ?? ''}</span>
+          {secondsLeft > 0 && (
+            <span className={`phase-time${secondsLeft <= 10 && !match.paused ? ' urgent' : ''}`}>{secondsLeft} 秒</span>
+          )}
         </span>
-        <button className="link-btn" onClick={() => setHistoryOpen(true)}>记录</button>
+        <span className="phase-side end">第 {Math.min(match.turnIndex + 1, match.totalTurns)}/{match.totalTurns} 回合</span>
       </section>
 
       <div className="board-scroll" ref={scrollRef}>
@@ -209,48 +216,46 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
             )}
           </div>
 
-          {showTable ? (
-            <TableLayout
-              items={match.table}
-              render={(card: TableView) => {
-                const selected = votes.includes(card.card.id);
-                const voted = match.myVotes.includes(card.card.id);
-                const revealed = match.phase === 'reveal';
-                return (
-                  <button
-                    key={card.card.id}
-                    className={`card-tile table-card${selected ? ' selected' : ''}${card.mine ? ' mine' : ''}${card.isStory && revealed ? ' story' : ''}${voted ? ' voted' : ''}`}
-                    {...tablePeek.bind(card.card.id)}
-                  >
-                    <img src={card.card.thumb} alt="" loading="lazy" draggable={false} />
-                    {revealed && card.isStory && <span className="card-mark story" title="主角卡">★</span>}
-                    {card.mine && !card.isStory && <span className="card-mark mine" title="我的牌">●</span>}
-                    {revealed && (
-                      <span className="card-caption">
-                        <span className="owner">{place(card.owner)}</span>
-                        {card.voters && card.voters.length > 0 && (
-                          <span className="votes">{card.voters.map((v) => place(v)).join(' ')}</span>
-                        )}
-                      </span>
-                    )}
-                  </button>
-                );
-              }}
-            />
-          ) : (
-            <TableLayout items={backs} render={(i: number) => <span className="card-tile card-back" key={i} />} />
-          )}
-
-          {stagedCards.length > 0 && (
-            <div className="pending-row">
-              {stagedCards.map((card) => (
-                <button className="card-tile pending-card" key={card.id} {...stagePeek.bind(card.id)}>
-                  <img src={card.thumb} alt="" draggable={false} />
-                  <span className="card-mark mine">●</span>
-                </button>
-              ))}
-            </div>
-          )}
+          <div className="table-cards" ref={cardsRef}>
+            {showTable ? (
+              <TableLayout
+                items={match.table}
+                fit={fit}
+                render={(card: TableView) => {
+                  const selected = votes.includes(card.card.id);
+                  const voted = match.myVotes.includes(card.card.id);
+                  const revealed = match.phase === 'reveal';
+                  return (
+                    <button
+                      key={card.card.id}
+                      className={`card-tile table-card${selected ? ' selected' : ''}${card.mine ? ' mine' : ''}${card.isStory && revealed ? ' story' : ''}${voted ? ' voted' : ''}`}
+                      {...tablePeek.bind(card.card.id)}
+                    >
+                      <img src={card.card.thumb} alt="" loading="lazy" draggable={false} />
+                      {revealed && card.isStory && <span className="card-mark story" title="主角卡">★</span>}
+                      {card.mine && !card.isStory && <span className="card-mark mine" title="我的牌">●</span>}
+                      {revealed && <CardCaption owner={place(card.owner)} voters={(card.voters ?? []).map((v) => place(v))} />}
+                    </button>
+                  );
+                }}
+              />
+            ) : (
+              <TableLayout
+                items={early}
+                fit={fit}
+                render={(item: Slot) =>
+                  item.kind === 'back' ? (
+                    <span className="card-tile table-card card-back" key={`b${item.key}`} />
+                  ) : (
+                    <button className="card-tile table-card pending-card" key={item.card.id} {...stagePeek.bind(item.card.id)}>
+                      <img src={item.card.thumb} alt="" draggable={false} />
+                      <span className="card-mark mine">●</span>
+                    </button>
+                  )
+                }
+              />
+            )}
+          </div>
 
           {waiting && <p className={`status-line${match.paused ? ' paused' : ''}`}>{waiting}</p>}
           {canStage && stagedCards.length === 0 && <p className="status-line hint">把手牌拖到中间</p>}
@@ -267,7 +272,7 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
       <div className="match-action">
         {canStage && (
           <button
-            className="btn primary wide"
+            className="btn primary"
             disabled={busy || staged.length !== needCards}
             onClick={() => (match.phase === 'story' ? setClueOpen(true) : void commit())}
           >
@@ -276,13 +281,13 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
           </button>
         )}
         {canVote && (
-          <button className="btn primary wide" disabled={busy || votes.length < 1} onClick={() => void commit()}>
+          <button className="btn primary" disabled={busy || votes.length < 1} onClick={() => void commit()}>
             确认提名
             {match.maxVotes > 1 && <span className="sel-count">{votes.length}/{match.maxVotes}</span>}
           </button>
         )}
         {match.phase === 'reveal' && !match.paused && isPlayer && (
-          <button className="btn primary wide" disabled={busy || iAmReady} onClick={() => void run('next')}>
+          <button className="btn primary" disabled={busy || iAmReady} onClick={() => void run('next')}>
             {iAmReady ? '等待其他玩家' : match.turnIndex + 1 >= match.totalTurns ? '查看结果' : '下一回合'}
             <span className="sel-count">{readyCount}/{activeCount}</span>
           </button>
@@ -348,24 +353,32 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
       )}
 
       {peekCard && <CardPeek card={peekCard} caption={peekCaption} overHand={Boolean(handPeek.peekId)} />}
-      {historyOpen && <HistorySheet match={match} onClose={() => setHistoryOpen(false)} />}
     </>
   );
 }
 
-// Hourglass turns over and over while the clock is running.
+// Hourglass: the sand drains from the top bulb into the bottom one, then
+// the glass turns over. Both bulbs are full-chamber shapes mirrored about the
+// neck, so the flipped state is identical to the start and the loop is seamless.
 function Hourglass({ running }: { running: boolean }) {
+  const top = 'M7.4 4.6h9.2c0 3.3-2.5 5.2-4.6 7.4-2.1-2.2-4.6-4.1-4.6-7.4z';
+  const bottom = 'M7.4 19.4h9.2c0-3.3-2.5-5.2-4.6-7.4-2.1 2.2-4.6 4.1-4.6 7.4z';
   return (
     <svg className={`hourglass${running ? ' running' : ''}`} viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-      <path d="M6 3h12M6 21h12" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
-      <path
-        d="M7 3c0 4.5 3.5 6 5 9-1.5 3-5 4.5-5 9h10c0-4.5-3.5-6-5-9 1.5-3 5-4.5 5-9"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.9"
-        strokeLinejoin="round"
-      />
-      <path d="M9.2 19.6h5.6L12 16.4z" fill="currentColor" />
+      <defs>
+        <clipPath id="hg-top"><path d={top} /></clipPath>
+        <clipPath id="hg-bottom"><path d={bottom} /></clipPath>
+      </defs>
+      <g clipPath="url(#hg-top)">
+        <rect className="sand sand-top" x="6" y="4.6" width="12" height="7.4" fill="currentColor" />
+      </g>
+      <g clipPath="url(#hg-bottom)">
+        <rect className="sand sand-bottom" x="6" y="12" width="12" height="7.4" fill="currentColor" />
+      </g>
+      <line className="sand-stream" x1="12" y1="12" x2="12" y2="19.2" stroke="currentColor" strokeWidth="0.9" />
+      <path d={top} fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
+      <path d={bottom} fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
+      <path d="M5.8 3.4h12.4M5.8 20.6h12.4" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
     </svg>
   );
 }
