@@ -13,7 +13,7 @@ export interface Me {
 export interface Settings {
   handSize: number;
   rounds: number;
-  threePlayerVariant: boolean;
+  twoCards: boolean;
   doubleVote: boolean;
   storySeconds: number;
   submitSeconds: number;
@@ -30,6 +30,7 @@ export interface Card {
 export interface SeatView {
   username: string;
   bot?: boolean;
+  ready?: boolean;
   score: number;
   left: boolean;
   online: boolean;
@@ -76,6 +77,8 @@ export interface MatchView {
   cardsPerListener: number;
   maxVotes: number;
   seats: SeatView[];
+  /** Match seat -> the place number shown at the table, 1-based. */
+  seatSlots: number[];
   hand: Card[];
   storyCard?: Card;
   mySubmission: Card[];

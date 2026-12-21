@@ -17,6 +17,10 @@ const (
 	botDelay      = 1200 * time.Millisecond
 )
 
+// botRevealWait is how long bots leave the reveal on screen before asking for
+// the next turn. Tests shorten it.
+var botRevealWait = 4 * time.Second
+
 var botClues = []string{
 	"远行", "旧梦", "逆光", "回声", "暗涌", "候鸟", "浮岛", "夜航",
 	"错位", "引线", "余温", "折返", "无人区", "一半的答案", "风停之前",
@@ -111,6 +115,12 @@ func (r *Room) botsPending() bool {
 				return true
 			}
 		}
+	case dixit.PhaseReveal:
+		for i, s := range g.Seats {
+			if !s.Left && !g.Turn.Ready[i] && r.seatIsBot(i) {
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -123,7 +133,11 @@ func (r *Room) scheduleBots() {
 		return
 	}
 	gen := r.timerGen
-	r.botTimer = time.AfterFunc(botDelay, func() { r.playBots(gen) })
+	delay := botDelay
+	if r.Game.Phase == dixit.PhaseReveal {
+		delay = botRevealWait
+	}
+	r.botTimer = time.AfterFunc(delay, func() { r.playBots(gen) })
 }
 
 func (r *Room) stopBotTimer() {
@@ -178,6 +192,13 @@ func (r *Room) playBots(gen int) {
 				votes = options[:2]
 			}
 			_ = g.Vote(i, votes)
+		}
+	case dixit.PhaseReveal:
+		// Bots never hold up the table, but give people a moment to look.
+		for i, s := range g.Seats {
+			if !s.Left && r.seatIsBot(i) {
+				_ = g.ReadyNext(i)
+			}
 		}
 	}
 	r.lastActive = time.Now()

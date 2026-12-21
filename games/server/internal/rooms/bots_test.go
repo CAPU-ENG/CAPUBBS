@@ -171,6 +171,10 @@ func waitPhase(t *testing.T, m *Manager, code, user string, phase dixit.Phase) b
 }
 
 func TestBotsPlayWholeMatch(t *testing.T) {
+	previous := botRevealWait
+	botRevealWait = 200 * time.Millisecond
+	t.Cleanup(func() { botRevealWait = previous })
+
 	m, code, host := setupBotRoom(t, 3)
 	r := roomOf(m, code)
 	settings := dixit.DefaultSettings()
@@ -182,7 +186,19 @@ func TestBotsPlayWholeMatch(t *testing.T) {
 		if !waitPhase(t, m, code, host, dixit.PhaseReveal) {
 			break
 		}
+		// The turn only moves on once every player, bots included, is ready.
+		r.mu.Lock()
+		readyBefore := len(r.Game.Turn.Ready)
+		r.mu.Unlock()
+		if readyBefore >= 4 {
+			t.Fatal("reveal advanced before the human was ready")
+		}
 		must(t, m.Next(host, code))
+		waitFor(t, "next turn", func() bool {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			return r.Status != StatusPlaying || r.Game.Phase != dixit.PhaseReveal
+		})
 	}
 	waitFor(t, "finish", func() bool {
 		r.mu.Lock()

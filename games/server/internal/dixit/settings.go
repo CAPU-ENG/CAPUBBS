@@ -6,8 +6,8 @@ const (
 	MinPlayers = 3
 	MaxPlayers = 10
 
-	// DoubleVoteMinPlayers is the table size from which the double-vote
-	// extension may be enabled.
+	// DoubleVoteMinPlayers is the table size from which naming two cards may be
+	// enabled, and above which it switches itself on.
 	DoubleVoteMinPlayers = 6
 
 	MaxClueRunes = 60
@@ -18,12 +18,12 @@ type Settings struct {
 	HandSize int `json:"handSize"`
 	Rounds   int `json:"rounds"`
 
-	// ThreePlayerVariant lets every listener play two cards when exactly three
-	// players are seated.
-	ThreePlayerVariant bool `json:"threePlayerVariant"`
+	// TwoCards lets every listener play two cards. It only applies to a
+	// three-player table, where one decoy each would barely hide anything.
+	TwoCards bool `json:"twoCards"`
 
-	// DoubleVote lets listeners vote for one or two cards when at least six
-	// players are seated.
+	// DoubleVote lets listeners name one or two cards. It needs at least six
+	// players and turns itself on above six unless the host says otherwise.
 	DoubleVote bool `json:"doubleVote"`
 
 	StorySeconds  int `json:"storySeconds"`
@@ -34,14 +34,14 @@ type Settings struct {
 
 func DefaultSettings() Settings {
 	return Settings{
-		HandSize:           6,
-		Rounds:             1,
-		ThreePlayerVariant: true,
-		DoubleVote:         false,
-		StorySeconds:       120,
-		SubmitSeconds:      90,
-		VoteSeconds:        60,
-		RevealSeconds:      30,
+		HandSize:      6,
+		Rounds:        1,
+		TwoCards:      false,
+		DoubleVote:    false,
+		StorySeconds:  120,
+		SubmitSeconds: 90,
+		VoteSeconds:   60,
+		RevealSeconds: 30,
 	}
 }
 
@@ -71,7 +71,7 @@ func (s Settings) Validate() error {
 
 // CardsPerListener is how many cards each listener plays in a match of n seats.
 func (s Settings) CardsPerListener(seats int) int {
-	if seats == 3 && s.ThreePlayerVariant {
+	if seats == 3 && s.TwoCards {
 		return 2
 	}
 	return 1

@@ -1,7 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import { api } from '../api';
+import { useGameInfo } from '../useGameInfo';
+
+const REGISTER_PATH = '/bbs/register';
 
 export default function LoginPage({ onSignedIn }: { onSignedIn: () => void }) {
+  const { info } = useGameInfo();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [visible, setVisible] = useState(false);
@@ -35,7 +39,6 @@ export default function LoginPage({ onSignedIn }: { onSignedIn: () => void }) {
         <span className="login-card lc3" />
       </div>
       <form className="login-form" onSubmit={submit}>
-        <h1 className="login-title">游戏</h1>
         <label className="field">
           <span className="field-label">论坛账号</span>
           <input
@@ -79,6 +82,9 @@ export default function LoginPage({ onSignedIn }: { onSignedIn: () => void }) {
         <button className="btn primary wide" type="submit" disabled={busy}>
           {busy ? '登录中' : '登录'}
         </button>
+        <p className="login-hint">
+          没有账号？前往<a className="login-link" href={`${info?.assetBase ?? ''}${REGISTER_PATH}`}>注册</a>
+        </p>
       </form>
     </main>
   );

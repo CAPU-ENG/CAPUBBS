@@ -10,9 +10,11 @@ interface Props {
   busy: boolean;
   setConfirm: (c: Confirm) => void;
   onInvite: () => void;
+  onLeave: () => void;
+  onDissolve: () => void;
 }
 
-export default function RoomLobby({ view, run, busy, setConfirm, onInvite }: Props) {
+export default function RoomLobby({ view, run, busy, setConfirm, onInvite, onLeave, onDissolve }: Props) {
   const isHost = view.host === view.you.username;
   const seated = view.slots.filter((s) => s.username);
   const spectators = view.members.filter((m) => m.role === 'spectator');
@@ -99,13 +101,18 @@ export default function RoomLobby({ view, run, busy, setConfirm, onInvite }: Pro
         <h2 className="panel-title">设置</h2>
         <Stepper label="轮次" value={s.rounds} min={1} max={5} disabled={!isHost} onChange={(v) => update({ rounds: v })} />
         <Stepper label="手牌数" value={s.handSize} min={4} max={8} disabled={!isHost} onChange={(v) => update({ handSize: v })} />
-        <Toggle label="三人局每人出两张" checked={s.threePlayerVariant} disabled={!isHost} onChange={(v) => update({ threePlayerVariant: v })} />
-        <Toggle label="六人以上双票" checked={s.doubleVote} disabled={!isHost} onChange={(v) => update({ doubleVote: v })} />
+        <Toggle label="听众出两张" checked={s.twoCards} disabled={!isHost} onChange={(v) => update({ twoCards: v })} />
+        <Toggle label="听众可以提名两张" checked={s.doubleVote} disabled={!isHost} onChange={(v) => update({ doubleVote: v })} />
         <Stepper label="说书时限" value={s.storySeconds} min={20} max={600} step={10} unit="秒" disabled={!isHost} onChange={(v) => update({ storySeconds: v })} />
-        <Stepper label="出牌时限" value={s.submitSeconds} min={15} max={600} step={15} unit="秒" disabled={!isHost} onChange={(v) => update({ submitSeconds: v })} />
-        <Stepper label="投票时限" value={s.voteSeconds} min={15} max={600} step={15} unit="秒" disabled={!isHost} onChange={(v) => update({ voteSeconds: v })} />
+        <Stepper label="仿写时限" value={s.submitSeconds} min={15} max={600} step={15} unit="秒" disabled={!isHost} onChange={(v) => update({ submitSeconds: v })} />
+        <Stepper label="提名时限" value={s.voteSeconds} min={15} max={600} step={15} unit="秒" disabled={!isHost} onChange={(v) => update({ voteSeconds: v })} />
         <Stepper label="揭晓时长" value={s.revealSeconds} min={5} max={120} step={5} unit="秒" disabled={!isHost} onChange={(v) => update({ revealSeconds: v })} />
       </section>
+
+      <div className="button-row leave-row">
+        <button className="btn" onClick={onLeave}>退出房间</button>
+        {isHost && <button className="btn danger-outline" onClick={onDissolve}>解散房间</button>}
+      </div>
 
       {isHost && (
         <div className="sticky-action">

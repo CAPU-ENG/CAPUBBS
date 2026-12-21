@@ -59,6 +59,7 @@ type MemberView struct {
 type SeatView struct {
 	Username  string `json:"username"`
 	Bot       bool   `json:"bot,omitempty"`
+	Ready     bool   `json:"ready,omitempty"`
 	Score     int    `json:"score"`
 	Left      bool   `json:"left"`
 	Online    bool   `json:"online"`
@@ -85,28 +86,30 @@ type TurnView struct {
 }
 
 type MatchView struct {
-	TurnIndex        int              `json:"turnIndex"`
-	TotalTurns       int              `json:"totalTurns"`
-	Round            int              `json:"round"`
-	TotalRounds      int              `json:"totalRounds"`
-	Phase            dixit.Phase      `json:"phase"`
-	Paused           bool             `json:"paused"`
-	Deadline         int64            `json:"deadline"`
-	Remaining        int64            `json:"remaining"`
-	Storyteller      int              `json:"storyteller"`
-	Clue             string           `json:"clue"`
-	CardsPerListener int              `json:"cardsPerListener"`
-	MaxVotes         int              `json:"maxVotes"`
-	Seats            []SeatView       `json:"seats"`
-	Hand             []cards.Card     `json:"hand"`
-	StoryCard        *cards.Card      `json:"storyCard,omitempty"`
-	MySubmission     []cards.Card     `json:"mySubmission"`
-	MyVotes          []string         `json:"myVotes"`
-	Table            []TableView      `json:"table"`
-	Outcome          string           `json:"outcome,omitempty"`
-	Deltas           []int            `json:"deltas,omitempty"`
-	History          []TurnView       `json:"history"`
-	Standings        []dixit.Standing `json:"standings"`
+	TurnIndex        int         `json:"turnIndex"`
+	TotalTurns       int         `json:"totalTurns"`
+	Round            int         `json:"round"`
+	TotalRounds      int         `json:"totalRounds"`
+	Phase            dixit.Phase `json:"phase"`
+	Paused           bool        `json:"paused"`
+	Deadline         int64       `json:"deadline"`
+	Remaining        int64       `json:"remaining"`
+	Storyteller      int         `json:"storyteller"`
+	Clue             string      `json:"clue"`
+	CardsPerListener int         `json:"cardsPerListener"`
+	MaxVotes         int         `json:"maxVotes"`
+	Seats            []SeatView  `json:"seats"`
+	// SeatSlots maps a match seat to the place number shown at the table.
+	SeatSlots    []int            `json:"seatSlots"`
+	Hand         []cards.Card     `json:"hand"`
+	StoryCard    *cards.Card      `json:"storyCard,omitempty"`
+	MySubmission []cards.Card     `json:"mySubmission"`
+	MyVotes      []string         `json:"myVotes"`
+	Table        []TableView      `json:"table"`
+	Outcome      string           `json:"outcome,omitempty"`
+	Deltas       []int            `json:"deltas,omitempty"`
+	History      []TurnView       `json:"history"`
+	Standings    []dixit.Standing `json:"standings"`
 }
 
 func (r *Room) view(user string) *View {
@@ -193,6 +196,7 @@ func (r *Room) matchView(seat int) *MatchView {
 		Storyteller:      -1,
 		CardsPerListener: g.CardsPerListener(),
 		MaxVotes:         g.MaxVotes(),
+		SeatSlots:        make([]int, len(g.Seats)),
 		Hand:             []cards.Card{},
 		MySubmission:     []cards.Card{},
 		MyVotes:          []string{},
@@ -205,12 +209,16 @@ func (r *Room) matchView(seat int) *MatchView {
 	} else if !r.deadline.IsZero() && r.Status == StatusPlaying {
 		mv.Deadline = r.deadline.UnixMilli()
 	}
+	for i, s := range g.Seats {
+		mv.SeatSlots[i] = r.slotOf(s.Username) + 1
+	}
 	t := g.Turn
 	for i, s := range g.Seats {
 		sv := SeatView{Username: s.Username, Bot: r.isBot(s.Username), Score: s.Score, Left: s.Left, Online: r.online(s.Username)}
 		if t != nil {
 			_, sv.Submitted = t.Submissions[i]
 			_, sv.Voted = t.Votes[i]
+			sv.Ready = t.Ready[i]
 		}
 		mv.Seats = append(mv.Seats, sv)
 	}

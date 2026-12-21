@@ -214,6 +214,7 @@ func (m *Manager) do(code string, fn func(r *Room) error) error {
 		return nil
 	}
 	r.lastActive = time.Now()
+	r.applyAutoSettings()
 	r.settle()
 	r.save()
 	r.broadcast()
@@ -278,6 +279,10 @@ func (m *Manager) UpdateSettings(user, code string, s dixit.Settings) error {
 		if err := s.Validate(); err != nil {
 			return errf(http.StatusBadRequest, "%s", err.Error())
 		}
+		// Once the host decides about naming two cards, stop overriding it.
+		if s.DoubleVote != r.Settings.DoubleVote {
+			r.doubleVoteSet = true
+		}
 		r.Settings = s
 		return nil
 	})
@@ -318,20 +323,10 @@ func (m *Manager) Vote(user, code string, cardIDs []string) error {
 	})
 }
 
-// Next ends the reveal early (host only).
+// Next marks a player ready for the next turn; it starts once everyone is.
 func (m *Manager) Next(user, code string) error {
 	return m.do(code, func(r *Room) error {
-		if r.Host != user {
-			return errNotHost
-		}
-		if r.Status != StatusPlaying || r.Game.Phase != dixit.PhaseReveal {
-			return errf(http.StatusConflict, "%s", dixit.ErrWrongPhase.Error())
-		}
-		if r.Paused {
-			return errf(http.StatusConflict, "游戏已暂停")
-		}
-		r.Game.NextTurn(r.rng)
-		return nil
+		return r.act(user, func(g *dixit.Game, seat int) error { return g.ReadyNext(seat) })
 	})
 }
 

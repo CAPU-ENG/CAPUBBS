@@ -159,16 +159,28 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
         }
       />
 
-      {view.status === 'lobby' && <RoomLobby view={view} run={run} busy={busy} setConfirm={setConfirm} onInvite={() => void copyInvite()} />}
+      {view.status === 'lobby' && (
+        <RoomLobby
+          view={view}
+          run={run}
+          busy={busy}
+          setConfirm={setConfirm}
+          onInvite={() => void copyInvite()}
+          onLeave={leave}
+          onDissolve={dissolve}
+        />
+      )}
       {view.status === 'playing' && view.match && (
         <RoomMatch view={view} match={view.match} run={run} busy={busy} clockOffset={clockOffset} />
       )}
       {view.status === 'finished' && view.match && <RoomFinished view={view} match={view.match} run={run} busy={busy} />}
 
-      <footer className="room-footer">
-        <button className="btn" onClick={leave}>退出房间</button>
-        {isHost && <button className="btn danger-outline" onClick={dissolve}>解散房间</button>}
-      </footer>
+      {view.status !== 'lobby' && (
+        <footer className="room-footer">
+          <button className="btn" onClick={leave}>退出房间</button>
+          {isHost && <button className="btn danger-outline" onClick={dissolve}>解散房间</button>}
+        </footer>
+      )}
 
       {confirm && (
         <ConfirmDialog

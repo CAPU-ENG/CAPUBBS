@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, type Me } from './api';
 import { matchRoute, navigate, usePath } from './router';
 import { GameInfoProvider } from './useGameInfo';
+import { SessionProvider } from './session';
 import HomePage from './pages/HomePage';
 import LoginPage from './pages/LoginPage';
 import DixitLobbyPage from './pages/DixitLobbyPage';
@@ -35,7 +36,7 @@ function Routes() {
   }, [refreshMe, path]);
 
   useEffect(() => {
-    document.title = route.name === 'home' ? '游戏' : '纸言片语';
+    document.title = route.name === 'home' ? 'Games' : '纸言片语';
   }, [route.name]);
 
   if (error && !me) {
@@ -59,13 +60,21 @@ function Routes() {
     return <LoginPage onSignedIn={refreshMe} />;
   }
 
+  return (
+    <SessionProvider me={me} onSignedOut={refreshMe}>
+      <Page route={route} me={me} onLeft={refreshMe} />
+    </SessionProvider>
+  );
+}
+
+function Page({ route, me, onLeft }: { route: ReturnType<typeof matchRoute>; me: Me; onLeft: () => void }) {
   switch (route.name) {
     case 'home':
-      return <HomePage me={me} onSignedOut={refreshMe} />;
+      return <HomePage />;
     case 'dixit':
       return <DixitLobbyPage me={me} />;
     case 'dixitRoom':
-      return <DixitRoomPage key={route.code} code={route.code} me={me} onLeft={refreshMe} />;
+      return <DixitRoomPage key={route.code} code={route.code} me={me} onLeft={onLeft} />;
     default:
       return (
         <main className="page center">

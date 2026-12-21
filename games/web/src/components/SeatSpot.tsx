@@ -9,33 +9,50 @@ interface Props {
 }
 
 export default function SeatSpot({ slot, match, canSit, onSit }: Props) {
+  const place = slot.slot + 1;
+
   if (!slot.username) {
-    return canSit ? (
-      <button className="seat-spot empty sittable" onClick={() => onSit(slot.slot)} aria-label={`坐到 ${slot.slot + 1} 号位`}>
-        <span className="seat-plus" aria-hidden="true">+</span>
-      </button>
-    ) : (
-      <div className="seat-spot empty" aria-hidden="true" />
+    return (
+      <div className="seat-spot empty">
+        {canSit ? (
+          <button className="seat-circle sittable" onClick={() => onSit(slot.slot)} aria-label={`坐到 ${place} 号位`}>
+            <span className="seat-plus" aria-hidden="true">+</span>
+          </button>
+        ) : (
+          <span className="seat-circle" aria-hidden="true" />
+        )}
+        {/* The name line stays even when empty so seats never jump. */}
+        <span className="seat-id placeholder">{place}</span>
+      </div>
     );
   }
 
   const seat = slot.seat >= 0 && match ? match.seats[slot.seat] : null;
   const storyteller = match !== null && slot.seat === match.storyteller;
-  const acted = seat && match ? (match.phase === 'submit' ? seat.submitted : match.phase === 'vote' ? seat.voted : false) : false;
+  const acted = seat && match
+    ? match.phase === 'submit'
+      ? seat.submitted
+      : match.phase === 'vote'
+        ? seat.voted
+        : match.phase === 'reveal'
+          ? Boolean(seat.ready)
+          : false
+    : false;
   const delta = match?.phase === 'reveal' ? match.deltas?.[slot.seat] ?? 0 : 0;
   const away = seat?.left || (!slot.online && !slot.bot);
 
   return (
     <div className={`seat-spot taken${storyteller ? ' storyteller' : ''}${away ? ' away' : ''}${slot.you ? ' you' : ''}`}>
-      <span className="seat-avatar">
+      <span className="seat-circle">
         <Avatar username={slot.username} avatar={slot.avatar} bot={slot.bot} size={46} />
+        {slot.host && <span className="seat-host" title="房主">房</span>}
+        <span className="seat-place">{place}</span>
         {storyteller && <span className="seat-badge teller" title="说书人">说</span>}
         {acted && !storyteller && <span className="seat-badge done" aria-hidden="true">✓</span>}
         {seat && <span className="seat-points">{seat.score}</span>}
         {delta > 0 && <span className="seat-delta">+{delta}</span>}
       </span>
       <span className="seat-id">{slot.username}</span>
-      {slot.host && <span className="seat-host">房主</span>}
       {away && <span className="seat-away">{seat?.left ? '已退出' : '离线'}</span>}
     </div>
   );

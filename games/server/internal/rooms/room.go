@@ -67,10 +67,12 @@ type Room struct {
 	StartedAt time.Time
 
 	// Phase clock. phaseKey identifies the phase the deadline belongs to.
-	phaseKey  string
-	deadline  time.Time
-	Paused    bool
-	remaining time.Duration
+	// doubleVoteSet records that the host chose for themselves.
+	doubleVoteSet bool
+	phaseKey      string
+	deadline      time.Time
+	Paused        bool
+	remaining     time.Duration
 
 	timer      *time.Timer
 	botTimer   *time.Timer
@@ -256,6 +258,15 @@ func (r *Room) start(user string) error {
 	return nil
 }
 
+// applyAutoSettings keeps the table-size driven defaults in step while the
+// host has not overridden them.
+func (r *Room) applyAutoSettings() {
+	if r.Status != StatusLobby || r.doubleVoteSet {
+		return
+	}
+	r.Settings.DoubleVote = len(r.seatedPlayers()) > dixit.DoubleVoteMinPlayers
+}
+
 // toLobby clears the finished match; watchers fill free player places.
 func (r *Room) toLobby() {
 	r.Game = nil
@@ -336,6 +347,8 @@ func (r *Room) settle() {
 			r.deadline = now.Add(r.remaining)
 		}
 		switch {
+		case g.Phase == dixit.PhaseReveal && g.AllReady():
+			g.NextTurn(r.rng)
 		case g.SkipAbsentStoryteller():
 		case g.SubmitComplete():
 			g.StartVoting(r.rng)
@@ -502,19 +515,20 @@ func (r *Room) broadcast() {
 
 // snapshot is the persisted form of a room.
 type snapshot struct {
-	Slots      [SlotCount]string `json:"slots"`
-	Code       string            `json:"code"`
-	Host       string            `json:"host"`
-	Status     Status            `json:"status"`
-	Settings   dixit.Settings    `json:"settings"`
-	Members    []Member          `json:"members"`
-	Game       *dixit.Game       `json:"game"`
-	CreatedAt  time.Time         `json:"createdAt"`
-	StartedAt  time.Time         `json:"startedAt"`
-	PhaseKey   string            `json:"phaseKey"`
-	Deadline   time.Time         `json:"deadline"`
-	Paused     bool              `json:"paused"`
-	RemainingM int64             `json:"remainingMs"`
+	Slots         [SlotCount]string `json:"slots"`
+	DoubleVoteSet bool              `json:"doubleVoteSet"`
+	Code          string            `json:"code"`
+	Host          string            `json:"host"`
+	Status        Status            `json:"status"`
+	Settings      dixit.Settings    `json:"settings"`
+	Members       []Member          `json:"members"`
+	Game          *dixit.Game       `json:"game"`
+	CreatedAt     time.Time         `json:"createdAt"`
+	StartedAt     time.Time         `json:"startedAt"`
+	PhaseKey      string            `json:"phaseKey"`
+	Deadline      time.Time         `json:"deadline"`
+	Paused        bool              `json:"paused"`
+	RemainingM    int64             `json:"remainingMs"`
 }
 
 func (r *Room) save() {
@@ -522,7 +536,7 @@ func (r *Room) save() {
 		return
 	}
 	b, err := json.Marshal(snapshot{
-		Slots: r.Slots, Code: r.Code, Host: r.Host, Status: r.Status, Settings: r.Settings,
+		Slots: r.Slots, DoubleVoteSet: r.doubleVoteSet, Code: r.Code, Host: r.Host, Status: r.Status, Settings: r.Settings,
 		Members: r.Members, Game: r.Game, CreatedAt: r.CreatedAt, StartedAt: r.StartedAt,
 		PhaseKey: r.phaseKey, Deadline: r.deadline, Paused: r.Paused,
 		RemainingM: r.remaining.Milliseconds(),
@@ -537,7 +551,7 @@ func (r *Room) save() {
 func fromSnapshot(m *Manager, s snapshot) *Room {
 	r := &Room{
 		mgr: m, rng: newRng(), subs: map[*Sub]struct{}{},
-		Slots: s.Slots, Code: s.Code, Host: s.Host, Status: s.Status, Settings: s.Settings,
+		Slots: s.Slots, doubleVoteSet: s.DoubleVoteSet, Code: s.Code, Host: s.Host, Status: s.Status, Settings: s.Settings,
 		Members: s.Members, Game: s.Game, CreatedAt: s.CreatedAt, StartedAt: s.StartedAt,
 		phaseKey: s.PhaseKey, deadline: s.Deadline, Paused: s.Paused,
 		remaining:  time.Duration(s.RemainingM) * time.Millisecond,

@@ -214,9 +214,11 @@ func TestDoubleVoteNeedsSixSeats(t *testing.T) {
 	}
 }
 
-func TestThreePlayerVariant(t *testing.T) {
+func TestTwoCards(t *testing.T) {
 	rng := testRng()
-	g, _ := New(players(3), DefaultSettings(), deck(30), rng)
+	on := DefaultSettings()
+	on.TwoCards = true
+	g, _ := New(players(3), on, deck(30), rng)
 	if g.CardsPerListener() != 2 {
 		t.Fatal("variant off")
 	}
@@ -230,9 +232,7 @@ func TestThreePlayerVariant(t *testing.T) {
 	if len(g.Turn.Table) != 5 || g.Phase != PhaseVote {
 		t.Fatalf("table %d phase %s", len(g.Turn.Table), g.Phase)
 	}
-	off := DefaultSettings()
-	off.ThreePlayerVariant = false
-	g2, _ := New(players(3), off, deck(30), rng)
+	g2, _ := New(players(3), DefaultSettings(), deck(30), rng)
 	if g2.CardsPerListener() != 1 {
 		t.Fatal("variant on")
 	}
@@ -324,5 +324,57 @@ func TestStandingsShareRanks(t *testing.T) {
 	ranks := []int{got[0].Rank, got[1].Rank, got[2].Rank, got[3].Rank}
 	if !slices.Equal(ranks, []int{1, 2, 2, 4}) || got[0].Username != "b" {
 		t.Fatalf("standings %+v", got)
+	}
+}
+
+func TestRevealNeedsEveryone(t *testing.T) {
+	rng := testRng()
+	g, _ := New(players(4), DefaultSettings(), deck(40), rng)
+	st := g.Turn.Storyteller
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(g.Story(st, g.Seats[st].Hand[0], "x"))
+	g.SubmitTimeout(rng)
+	g.VoteTimeout(rng)
+	if g.Phase != PhaseReveal {
+		t.Fatalf("phase %s", g.Phase)
+	}
+	if g.ReadyNext(0) != nil || g.AllReady() {
+		t.Fatal("one seat was enough")
+	}
+	if err := g.ReadyNext(0); err != ErrAlreadyDone {
+		t.Fatalf("second ready: %v", err)
+	}
+	must(g.ReadyNext(1))
+	must(g.ReadyNext(2))
+	if g.AllReady() {
+		t.Fatal("ready without the fourth seat")
+	}
+	must(g.ReadyNext(3))
+	if !g.AllReady() {
+		t.Fatal("not ready with everyone in")
+	}
+	// A seat that left is not waited for.
+	g2, _ := New(players(4), DefaultSettings(), deck(40), rng)
+	st2 := g2.Turn.Storyteller
+	must(g2.Story(st2, g2.Seats[st2].Hand[0], "x"))
+	g2.SubmitTimeout(rng)
+	g2.VoteTimeout(rng)
+	g2.Seats[(st2+1)%4].Left = true
+	for i := range g2.Seats {
+		if !g2.Seats[i].Left {
+			must(g2.ReadyNext(i))
+		}
+	}
+	if !g2.AllReady() {
+		t.Fatal("waiting for a seat that left")
+	}
+	g2.NextTurn(rng)
+	if g2.Phase != PhaseStory || len(g2.Turn.Ready) != 0 {
+		t.Fatal("ready not cleared")
 	}
 }

@@ -381,3 +381,65 @@ func TestTableIsLimitedToTenPlayers(t *testing.T) {
 		t.Fatalf("spectator did not sit down %+v", v.You)
 	}
 }
+
+func TestDoubleVoteFollowsTableSize(t *testing.T) {
+	m, _ := newTestManager()
+	host := "u0"
+	code, err := m.Create(host)
+	must(t, err)
+	for i := 1; i <= 5; i++ {
+		must(t, m.Join(fmt.Sprintf("u%d", i), code))
+	}
+	v, _ := m.View(host, code)
+	if v.Settings.DoubleVote {
+		t.Fatal("on at six players")
+	}
+	// Above six it turns itself on.
+	must(t, m.Join("u6", code))
+	v, _ = m.View(host, code)
+	if !v.Settings.DoubleVote {
+		t.Fatal("off above six players")
+	}
+	// The host may still switch it off, and that choice sticks.
+	settings := v.Settings
+	settings.DoubleVote = false
+	must(t, m.UpdateSettings(host, code, settings))
+	must(t, m.Join("u7", code))
+	v, _ = m.View(host, code)
+	if v.Settings.DoubleVote {
+		t.Fatal("host choice overridden")
+	}
+}
+
+func TestNextTurnWaitsForEveryone(t *testing.T) {
+	m, _, code, users := setupRoom(t, 3)
+	must(t, m.Start(users[0], code))
+	r := roomOf(m, code)
+	r.mu.Lock()
+	g := r.Game
+	st := g.Turn.Storyteller
+	card := g.Seats[st].Hand[0]
+	teller := g.Seats[st].Username
+	r.mu.Unlock()
+	must(t, m.Story(teller, code, card, "线索"))
+	r.mu.Lock()
+	r.Game.SubmitTimeout(r.rng)
+	r.Game.VoteTimeout(r.rng)
+	r.settle()
+	r.mu.Unlock()
+
+	for i, u := range users {
+		must(t, m.Next(u, code))
+		r.mu.Lock()
+		phase := r.Game.Phase
+		r.mu.Unlock()
+		if i < len(users)-1 && phase != dixit.PhaseReveal {
+			t.Fatalf("advanced after %d of %d players", i+1, len(users))
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.Game.Phase != dixit.PhaseStory || r.Game.TurnIndex != 1 {
+		t.Fatalf("phase %s turn %d", r.Game.Phase, r.Game.TurnIndex)
+	}
+}

@@ -58,9 +58,11 @@ type Turn struct {
 	Table       []TableCard      `json:"table"`
 	Votes       map[int][]string `json:"votes"`
 	// AutoPlayed lists seats whose action the server made on timeout.
-	AutoPlayed []int  `json:"autoPlayed"`
-	Deltas     []int  `json:"deltas,omitempty"`
-	Outcome    string `json:"outcome,omitempty"`
+	AutoPlayed []int `json:"autoPlayed"`
+	// Ready marks the seats that have asked to move on from the reveal.
+	Ready   map[int]bool `json:"ready"`
+	Deltas  []int        `json:"deltas,omitempty"`
+	Outcome string       `json:"outcome,omitempty"`
 }
 
 // Turn outcomes.
@@ -174,6 +176,7 @@ func (g *Game) beginTurn() {
 		Submissions: map[int][]string{},
 		Votes:       map[int][]string{},
 		AutoPlayed:  []int{},
+		Ready:       map[int]bool{},
 	}
 }
 
@@ -546,6 +549,37 @@ func (g *Game) refill(seat int, rng *rand.Rand) {
 		}
 		g.Seats[seat].Hand = append(g.Seats[seat].Hand, card)
 	}
+}
+
+// ReadyNext records that a seat wants the next turn to begin.
+func (g *Game) ReadyNext(seat int) error {
+	if g.Phase != PhaseReveal {
+		return ErrWrongPhase
+	}
+	if seat < 0 || seat >= len(g.Seats) || g.Seats[seat].Left {
+		return ErrSeatLeft
+	}
+	if g.Turn.Ready == nil {
+		g.Turn.Ready = map[int]bool{}
+	}
+	if g.Turn.Ready[seat] {
+		return ErrAlreadyDone
+	}
+	g.Turn.Ready[seat] = true
+	return nil
+}
+
+// AllReady reports whether every present player has asked to move on.
+func (g *Game) AllReady() bool {
+	if g.Phase != PhaseReveal {
+		return false
+	}
+	for i, s := range g.Seats {
+		if !s.Left && !g.Turn.Ready[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // NextTurn ends the reveal: played cards are discarded, every hand is topped

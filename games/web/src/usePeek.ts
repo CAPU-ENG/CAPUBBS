@@ -34,6 +34,8 @@ export function usePeek(options: PeekOptions = {}) {
   const press = useRef<Press | null>(null);
   const [peekId, setPeekId] = useState<string | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
+  // On a desktop pointer, hovering takes the place of the long press.
+  const [hoverId, setHoverId] = useState<string | null>(null);
 
   const register = useCallback((id: string, element: HTMLElement | null) => {
     if (element) elements.current.set(id, element);
@@ -60,11 +62,13 @@ export function usePeek(options: PeekOptions = {}) {
     press.current = null;
     setPeekId(null);
     setDragId(null);
+    setHoverId(null);
   }, []);
 
   const onPointerDown = useCallback(
     (id: string) => (event: ReactPointerEvent<HTMLElement>) => {
       if (press.current || event.button !== 0) return;
+      setHoverId(null);
       const element = event.currentTarget;
       element.setPointerCapture?.(event.pointerId);
       const timer = window.setTimeout(() => {
@@ -138,10 +142,16 @@ export function usePeek(options: PeekOptions = {}) {
       onPointerMove,
       onPointerUp,
       onPointerCancel: onPointerUp,
+      onPointerEnter: (event: ReactPointerEvent<HTMLElement>) => {
+        if (event.pointerType === 'mouse' && !press.current) setHoverId(id);
+      },
+      onPointerLeave: (event: ReactPointerEvent<HTMLElement>) => {
+        if (event.pointerType === 'mouse') setHoverId((current) => (current === id ? null : current));
+      },
       onContextMenu: (event: { preventDefault: () => void }) => event.preventDefault(),
     }),
     [onPointerDown, onPointerMove, onPointerUp, register],
   );
 
-  return { bind, peekId, dragId, clear };
+  return { bind, peekId: dragId ? null : peekId ?? hoverId, dragId, clear };
 }
