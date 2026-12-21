@@ -263,6 +263,7 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
           </div>
 
           {waiting && <p className={`status-line${match.paused ? ' paused' : ''}`}>{waiting}</p>}
+          {canStage && match.phase === 'story' && <p className="status-line hint">选择一张卡牌，撰写其描述</p>}
           {canStage && stagedCards.length === 0 && <p className="status-line hint">把手牌拖到中间，可以长按查看大图</p>}
           {canVote && <p className="status-line hint">猜出说书人的卡牌，可长按查看大图</p>}
         </div>
