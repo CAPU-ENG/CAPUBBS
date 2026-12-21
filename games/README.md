@@ -203,6 +203,45 @@ location /games {
 
 `Host` 必须原样传给容器，否则同源校验会拒绝写操作和 WebSocket。
 
+## 正式服（capu2026）
+
+- 容器：`/data/capubbs/stack/compose.yaml` 中的 `games` 服务（`capubbs-games`），与 `capubbs-web`、`db`
+  同在 compose 网络内，不对外开放端口。镜像标签不写进 `.env`（论坛的 release.sh 会整体改写它），
+  固定使用 `capubbs-games:live`。
+- 配置：`/data/capubbs/config/games.env`（0600），数据库地址为 `db:3306`；`GAMES_AUTO_MIGRATE=false`。
+- 数据库：用户 `games` 只能读 `userinfo` 的 `username/token/tokentime/icon` 四列，
+  只能对 `games_rooms`、`games_matches`、`games_match_players` 增删改查；三张表由 root 按 `schema.sql` 建好。
+- 卡面：COS `assets/dixit/`（在桶的公开读范围内），经 CDN `https://asset.chexiecdn.top/assets/dixit/` 访问；
+  清单在 `/data/capubbs/games/cards/dixit.json`，以只读方式挂载到容器。
+- Apache：`apache-site.conf` 顶部加载 `mod_proxy_http`，443 虚拟主机内：
+
+  ```apache
+  <Location "/games">
+      ProxyPass "http://capubbs-games:8090/games" upgrade=websocket timeout=120
+      ProxyPassReverse "http://capubbs-games:8090/games"
+      ProxyPreserveHost On
+      RequestHeader set X-Forwarded-Proto "https"
+  </Location>
+  ```
+
+  站点文件以单文件方式挂载，修改时必须原地覆盖（保持 inode），再 `apache2ctl -t` 与 `apache2ctl graceful`，无需重建 web 容器。
+
+更新游戏服务：
+
+```bash
+git archive --format=tar.gz --prefix=games-src/ HEAD:games -o games.tar.gz   # 本地
+# 上传到 capu2026 后，在 /data/capubbs/games/build 解压并构建：
+sudo docker build -t capubbs-games:<短 SHA> games-src
+sudo docker tag capubbs-games:live capubbs-games:previous
+sudo docker tag capubbs-games:<短 SHA> capubbs-games:live
+cd /data/capubbs/stack && sudo docker compose up -d --no-deps games
+```
+
+回滚：`sudo docker tag capubbs-games:previous capubbs-games:live`，再执行同样的 `up -d --no-deps games`。
+
+卡面上传（本地，`tool/` 不入库）：`node tool/dixit-upload-cos.mjs tool/dixit-out tool/dixit-out/dixit.json tool/dixit-prod/dixit.json`，
+直接并发上传全部文件（以内容哈希命名，重复上传无害），抽检 CDN 后写出指向 CDN 的清单。
+
 ## 接口
 
 除 `me`、`login` 外，所有接口都需要登录 Cookie。写操作为 `POST` + JSON，跨站来源一律拒绝。
