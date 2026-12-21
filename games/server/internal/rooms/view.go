@@ -17,6 +17,7 @@ type View struct {
 	Host       string         `json:"host"`
 	Status     Status         `json:"status"`
 	You        YouView        `json:"you"`
+	Slots      []SlotView     `json:"slots"`
 	Members    []MemberView   `json:"members"`
 	Settings   dixit.Settings `json:"settings"`
 	DeckSize   int            `json:"deckSize"`
@@ -31,6 +32,20 @@ type YouView struct {
 	Username string `json:"username"`
 	Role     Role   `json:"role"`
 	Seat     int    `json:"seat"`
+	Slot     int    `json:"slot"`
+}
+
+// SlotView is one place at the table, empty or taken.
+type SlotView struct {
+	Slot     int    `json:"slot"`
+	Username string `json:"username,omitempty"`
+	Avatar   string `json:"avatar,omitempty"`
+	Bot      bool   `json:"bot,omitempty"`
+	Online   bool   `json:"online,omitempty"`
+	Host     bool   `json:"host,omitempty"`
+	You      bool   `json:"you,omitempty"`
+	// Seat is the index into the running match, -1 when not playing.
+	Seat int `json:"seat"`
 }
 
 type MemberView struct {
@@ -38,6 +53,7 @@ type MemberView struct {
 	Role     Role   `json:"role"`
 	Online   bool   `json:"online"`
 	Bot      bool   `json:"bot,omitempty"`
+	Avatar   string `json:"avatar,omitempty"`
 }
 
 type SeatView struct {
@@ -99,7 +115,7 @@ func (r *Room) view(user string) *View {
 		Game:       GameID,
 		Host:       r.Host,
 		Status:     r.Status,
-		You:        YouView{Username: user, Seat: -1},
+		You:        YouView{Username: user, Seat: -1, Slot: -1},
 		Settings:   r.Settings,
 		DeckSize:   r.mgr.deck.Len(),
 		AllowBots:  r.mgr.allowBots,
@@ -108,16 +124,39 @@ func (r *Room) view(user string) *View {
 		ServerNow:  time.Now().UnixMilli(),
 	}
 	for _, m := range r.Members {
-		v.Members = append(v.Members, MemberView{Username: m.Username, Role: m.Role, Online: r.online(m.Username), Bot: m.Bot})
+		v.Members = append(v.Members, MemberView{Username: m.Username, Role: m.Role, Online: r.online(m.Username), Bot: m.Bot, Avatar: m.Avatar})
 		if m.Username == user {
 			v.You.Role = m.Role
 		}
 	}
+	for slot, name := range r.Slots {
+		sv := SlotView{Slot: slot, Seat: -1}
+		if name != "" {
+			sv.Username = name
+			sv.Avatar = r.avatarOf(name)
+			sv.Bot = r.isBot(name)
+			sv.Online = r.online(name)
+			sv.Host = name == r.Host
+			sv.You = name == user
+			if r.Game != nil {
+				sv.Seat = r.Game.SeatOf(name)
+			}
+		}
+		v.Slots = append(v.Slots, sv)
+	}
+	v.You.Slot = r.slotOf(user)
 	if r.Game != nil {
 		v.You.Seat = r.Game.SeatOf(user)
 		v.Match = r.matchView(v.You.Seat)
 	}
 	return v
+}
+
+func (r *Room) avatarOf(name string) string {
+	if i := r.member(name); i >= 0 {
+		return r.Members[i].Avatar
+	}
+	return ""
 }
 
 func (r *Room) revealedTable(table []dixit.TableCard, votes map[int][]string, storyCard string) []TableView {

@@ -5251,5 +5251,10 @@
    "file": "e99c42.webp",
    "thumb": "e99c42.t.webp"
   }
- ]
+ ],
+ "assets": {
+  "banner": "asset-banner.webp",
+  "logo": "asset-logo.webp",
+  "meeple": "asset-meeple.webp"
+ }
 }

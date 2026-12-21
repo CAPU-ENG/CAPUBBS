@@ -4,6 +4,8 @@ import { navigate, roomPath } from '../router';
 import { useRoom, type GoneReason } from '../useRoom';
 import TopBar from '../components/TopBar';
 import ConfirmDialog from '../components/ConfirmDialog';
+import RulesSheet from '../components/RulesSheet';
+import RankingSheet from '../components/RankingSheet';
 import RoomLobby from './dixit/RoomLobby';
 import RoomMatch from './dixit/RoomMatch';
 import RoomFinished from './dixit/RoomFinished';
@@ -36,6 +38,8 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
   const [toast, setToast] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const [rankingOpen, setRankingOpen] = useState(false);
 
   useEffect(() => {
     if (!toast) return;
@@ -135,14 +139,27 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
         title="纸言片语"
         back="/games/dixit"
         right={
-          <button className="code-chip" onClick={() => void copyInvite()} aria-label="分享邀请链接">
-            <span className={`conn-dot ${connected ? 'on' : ''}`} aria-hidden="true" />
-            {view.code}
-          </button>
+          <span className="topbar-actions">
+            <span className={`conn-dot${connected ? ' on' : ''}`} title={connected ? '已连接' : '连接中'} />
+            {view.match && (
+              <button className="icon-btn" aria-label="比分" onClick={() => setRankingOpen(true)}>
+                <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M4 20V11M12 20V5M20 20v-6" />
+                </svg>
+              </button>
+            )}
+            <button className="icon-btn" aria-label="游戏规则" onClick={() => setRulesOpen(true)}>
+              <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M9.6 9.3a2.5 2.5 0 1 1 3.3 2.4c-.6.2-.9.7-.9 1.3v.5" />
+                <circle cx="12" cy="17" r="0.9" fill="currentColor" stroke="none" />
+              </svg>
+            </button>
+          </span>
         }
       />
 
-      {view.status === 'lobby' && <RoomLobby view={view} run={run} busy={busy} setConfirm={setConfirm} />}
+      {view.status === 'lobby' && <RoomLobby view={view} run={run} busy={busy} setConfirm={setConfirm} onInvite={() => void copyInvite()} />}
       {view.status === 'playing' && view.match && (
         <RoomMatch view={view} match={view.match} run={run} busy={busy} clockOffset={clockOffset} />
       )}
@@ -164,6 +181,10 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
             setConfirm(null);
           }}
         />
+      )}
+      {rulesOpen && <RulesSheet onClose={() => setRulesOpen(false)} />}
+      {rankingOpen && view.match && (
+        <RankingSheet match={view.match} slots={view.slots} onClose={() => setRankingOpen(false)} />
       )}
       {toast && <div className="toast" role="status">{toast}</div>}
     </main>

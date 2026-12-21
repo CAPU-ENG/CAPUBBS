@@ -20,8 +20,9 @@ type Card struct {
 }
 
 type manifestFile struct {
-	Base  string `json:"base"`
-	Cards []struct {
+	Base   string            `json:"base"`
+	Assets map[string]string `json:"assets"`
+	Cards  []struct {
 		ID    string `json:"id"`
 		File  string `json:"file"`
 		Thumb string `json:"thumb"`
@@ -29,8 +30,18 @@ type manifestFile struct {
 }
 
 type Catalogue struct {
-	ids   []string
-	cards map[string]Card
+	ids    []string
+	cards  map[string]Card
+	assets map[string]string
+}
+
+// Assets are the artwork URLs shown outside the deck, such as the banner.
+func (c *Catalogue) Assets() map[string]string {
+	out := make(map[string]string, len(c.assets))
+	for name, url := range c.assets {
+		out[name] = url
+	}
+	return out
 }
 
 func (c *Catalogue) IDs() []string { return c.ids }
@@ -77,7 +88,12 @@ func Load(path, baseOverride, localPrefix string) (*Catalogue, bool, error) {
 		base = localPrefix
 	}
 	base = strings.TrimRight(base, "/") + "/"
-	c := &Catalogue{cards: map[string]Card{}}
+	c := &Catalogue{cards: map[string]Card{}, assets: map[string]string{}}
+	for name, file := range m.Assets {
+		if file != "" {
+			c.assets[name] = base + file
+		}
+	}
 	for _, e := range m.Cards {
 		thumb := e.Thumb
 		if thumb == "" {
@@ -94,7 +110,7 @@ func Load(path, baseOverride, localPrefix string) (*Catalogue, bool, error) {
 // development before the real images are uploaded.
 func Placeholder(n int, urlPrefix string) *Catalogue {
 	urlPrefix = strings.TrimRight(urlPrefix, "/") + "/"
-	c := &Catalogue{cards: map[string]Card{}}
+	c := &Catalogue{cards: map[string]Card{}, assets: map[string]string{}}
 	for i := 1; i <= n; i++ {
 		id := fmt.Sprintf("p%03d", i)
 		src := urlPrefix + id + ".svg"

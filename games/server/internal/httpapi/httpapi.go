@@ -27,6 +27,7 @@ import (
 type Server struct {
 	Auth           *auth.Authenticator
 	Forum          *auth.Forum
+	AssetBase      string // origin serving /bbsimg avatars; "" = same site
 	Rooms          *rooms.Manager
 	CardDir        string
 	WebDir         string
@@ -40,6 +41,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "ok") })
 	mux.HandleFunc("GET /games/api/me", s.me)
+	mux.HandleFunc("GET /games/api/dixit/info", s.gameInfo)
 	mux.HandleFunc("POST /games/api/login", s.login)
 	mux.HandleFunc("POST /games/api/logout", s.logout)
 	mux.HandleFunc("POST /games/api/dixit/rooms", s.user(s.createRoom))
@@ -247,6 +249,17 @@ func cardFileServer(dir string) http.Handler {
 	})
 }
 
+// gameInfo carries the artwork and asset base the client needs before it
+// enters a room.
+func (s *Server) gameInfo(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"assets":     s.Rooms.Assets(),
+		"assetBase":  s.AssetBase,
+		"minPlayers": dixit.MinPlayers,
+		"maxPlayers": dixit.MaxPlayers,
+	})
+}
+
 func (s *Server) createRoom(w http.ResponseWriter, r *http.Request, user string) {
 	code, err := s.Rooms.Create(user)
 	if err != nil {
@@ -267,6 +280,7 @@ func (s *Server) getRoom(w http.ResponseWriter, r *http.Request, user string) {
 
 type actionBody struct {
 	To       string          `json:"to"`
+	Slot     *int            `json:"slot"`
 	Card     string          `json:"card"`
 	Cards    []string        `json:"cards"`
 	Clue     string          `json:"clue"`
@@ -303,6 +317,12 @@ func (s *Server) roomAction(w http.ResponseWriter, r *http.Request, user string)
 		err = m.AddBot(user, code)
 	case "removebot":
 		err = m.RemoveBot(user, code, body.To)
+	case "sit":
+		if body.Slot == nil {
+			writeError(w, http.StatusBadRequest, "缺少座位")
+			return
+		}
+		err = m.Sit(user, code, *body.Slot)
 	case "start":
 		err = m.Start(user, code)
 	case "story":

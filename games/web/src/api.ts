@@ -87,13 +87,32 @@ export interface MatchView {
   standings: Standing[];
 }
 
+export interface SlotView {
+  slot: number;
+  username?: string;
+  avatar?: string;
+  bot?: boolean;
+  online?: boolean;
+  host?: boolean;
+  you?: boolean;
+  seat: number;
+}
+
+export interface GameInfo {
+  assets: Record<string, string>;
+  assetBase: string;
+  minPlayers: number;
+  maxPlayers: number;
+}
+
 export interface RoomView {
   code: string;
   game: string;
   host: string;
   status: RoomStatus;
-  you: { username: string; role: Role; seat: number };
-  members: { username: string; role: Role; online: boolean; bot?: boolean }[];
+  you: { username: string; role: Role; seat: number; slot: number };
+  slots: SlotView[];
+  members: { username: string; role: Role; online: boolean; bot?: boolean; avatar?: string }[];
   settings: Settings;
   deckSize: number;
   allowBots: boolean;
@@ -130,6 +149,7 @@ async function request<T>(method: 'GET' | 'POST', path: string, body?: unknown):
 
 export const api = {
   me: () => request<Me>('GET', '/me'),
+  gameInfo: () => request<GameInfo>('GET', '/dixit/info'),
   login: (username: string, password: string) =>
     request<{ username: string }>('POST', '/login', { username, password: md5LegacyStringHex(password) }),
   logout: () => request<{ ok: true }>('POST', '/logout', {}),

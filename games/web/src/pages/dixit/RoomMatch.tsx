@@ -1,6 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Card, MatchView, RoomView, TableView } from '../../api';
-import CardViewer, { type ViewerItem } from '../../components/CardViewer';
+import CardPeek from '../../components/CardPeek';
+import SeatSpot from '../../components/SeatSpot';
+import TableLayout from '../../components/TableCards';
+import { usePeek } from '../../usePeek';
 import { useNow } from '../../useRoom';
 import type { RunAction } from '../DixitRoomPage';
 import HistorySheet from './HistorySheet';
@@ -16,8 +19,6 @@ interface Props {
 
 const phaseText: Record<string, string> = { story: '说书', submit: '出牌', vote: '投票', reveal: '揭晓' };
 
-type Viewing = { group: 'hand' | 'table'; index: number } | null;
-
 export default function RoomMatch({ view, match, run, busy, clockOffset }: Props) {
   const seat = view.you.seat;
   const isPlayer = seat >= 0 && view.you.role === 'player';
@@ -26,14 +27,18 @@ export default function RoomMatch({ view, match, run, busy, clockOffset }: Props
   const storyteller = match.seats[match.storyteller];
   const phaseKey = `${match.turnIndex}:${match.phase}`;
 
-  const [selected, setSelected] = useState<string[]>([]);
+  const [staged, setStaged] = useState<string[]>([]);
+  const [votes, setVotes] = useState<string[]>([]);
   const [clue, setClue] = useState('');
-  const [viewing, setViewing] = useState<Viewing>(null);
+  const [drag, setDrag] = useState<{ dx: number; dy: number; over: boolean } | null>(null);
+  const overTable = useRef(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const tableRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    setSelected([]);
-    setViewing(null);
+    setStaged([]);
+    setVotes([]);
+    setDrag(null);
     if (match.phase === 'story') setClue('');
   }, [phaseKey, match.phase]);
 
@@ -44,191 +49,223 @@ export default function RoomMatch({ view, match, run, busy, clockOffset }: Props
       ? Math.max(0, Math.ceil((match.deadline - now) / 1000))
       : 0;
 
-  // What the viewer may select right now, and from where.
-  const mode = (() => {
-    if (!isPlayer || match.paused || match.seats[seat].left) return null;
-    if (match.phase === 'story' && isStoryteller) return { group: 'hand' as const, max: 1, min: 1 };
-    if (match.phase === 'submit' && !isStoryteller && match.mySubmission.length === 0)
-      return { group: 'hand' as const, max: match.cardsPerListener, min: match.cardsPerListener };
-    if (match.phase === 'vote' && !isStoryteller && match.myVotes.length === 0)
-      return { group: 'table' as const, max: match.maxVotes, min: 1 };
-    return null;
-  })();
+  const playing = isPlayer && !match.paused && !match.seats[seat].left;
+  const needCards = match.phase === 'story' ? 1 : match.cardsPerListener;
+  const canStage =
+    playing &&
+    ((match.phase === 'story' && isStoryteller) ||
+      (match.phase === 'submit' && !isStoryteller && match.mySubmission.length === 0));
+  const canVote = playing && match.phase === 'vote' && !isStoryteller && match.myVotes.length === 0;
 
-  const toggle = (card: Card, group: 'hand' | 'table') => {
-    if (!mode || mode.group !== group) return;
-    if (group === 'table' && match.table.find((t) => t.card.id === card.id)?.mine) return;
-    setSelected((cur) => {
-      if (cur.includes(card.id)) return cur.filter((id) => id !== card.id);
-      if (mode.max === 1) return [card.id];
-      if (cur.length >= mode.max) return [...cur.slice(1), card.id];
-      return [...cur, card.id];
+  const hand = match.hand.filter((card) => !staged.includes(card.id));
+  const stagedCards = staged
+    .map((id) => match.hand.find((card) => card.id === id))
+    .filter((card): card is Card => Boolean(card));
+
+  // Hand gestures: long-press to enlarge, slide to walk the hand, drag up to play.
+  const handPeek = usePeek({
+    draggable: () => canStage,
+    onDragStart: () => {
+      overTable.current = false;
+      setDrag({ dx: 0, dy: 0, over: false });
+    },
+    onDragMove: (dx, dy, event) => {
+      const rect = tableRef.current?.getBoundingClientRect();
+      overTable.current = Boolean(rect && event.clientY < rect.bottom);
+      setDrag({ dx, dy, over: overTable.current });
+    },
+    onDragEnd: (id) => {
+      if (overTable.current) dropCard(id);
+      overTable.current = false;
+      setDrag(null);
+    },
+  });
+  const tablePeek = usePeek({
+    onTap: (id) => {
+      if (!canVote) return;
+      const card = match.table.find((t) => t.card.id === id);
+      if (!card || card.mine) return;
+      setVotes((current) => {
+        if (current.includes(id)) return current.filter((x) => x !== id);
+        if (match.maxVotes === 1) return [id];
+        if (current.length >= match.maxVotes) return [...current.slice(1), id];
+        return [...current, id];
+      });
+    },
+  });
+  const stagePeek = usePeek({
+    onTap: (id) => setStaged((current) => current.filter((x) => x !== id)),
+  });
+
+  // A card dropped above the table joins the staged pile.
+  const dropCard = (id: string) => {
+    if (!canStage) return;
+    setStaged((current) => {
+      if (current.includes(id)) return current;
+      if (current.length >= needCards) return [...current.slice(1), id];
+      return [...current, id];
     });
   };
 
-  const name = (i: number | undefined) => (i === undefined || i < 0 ? '' : match.seats[i]?.username ?? '');
+  const peekCard =
+    (handPeek.peekId && match.hand.find((c) => c.id === handPeek.peekId)) ||
+    (stagePeek.peekId && match.hand.find((c) => c.id === stagePeek.peekId)) ||
+    (tablePeek.peekId && match.table.find((t) => t.card.id === tablePeek.peekId)?.card) ||
+    null;
 
-  const tableCaption = (t: TableView) => {
-    if (match.phase !== 'reveal') return t.mine ? '我的牌' : undefined;
+  const name = (index: number | undefined) => (index === undefined || index < 0 ? '' : match.seats[index]?.username ?? '');
+  const peekCaption = (() => {
+    if (!tablePeek.peekId || match.phase !== 'reveal') return undefined;
+    const card = match.table.find((t) => t.card.id === tablePeek.peekId);
+    if (!card) return undefined;
     return (
       <>
-        <strong>{t.isStory ? '主角卡 · ' : ''}{name(t.owner)}</strong>
-        {t.voters && t.voters.length > 0 && <span> ← {t.voters.map(name).join('、')}</span>}
+        <strong>{card.isStory ? '主角卡 · ' : ''}{name(card.owner)}</strong>
+        {card.voters && card.voters.length > 0 && <span> ← {card.voters.map(name).join('、')}</span>}
       </>
     );
+  })();
+
+  const commit = async () => {
+    if (match.phase === 'story') {
+      if (await run('story', { card: staged[0], clue })) setStaged([]);
+    } else if (match.phase === 'submit') {
+      if (await run('submit', { cards: staged })) setStaged([]);
+    } else if (match.phase === 'vote') {
+      if (await run('vote', { cards: votes })) setVotes([]);
+    }
   };
 
-  const handItems: ViewerItem[] = match.hand.map((card) => ({
-    card,
-    selectable: mode?.group === 'hand',
-    selected: selected.includes(card.id),
-  }));
-  const tableItems: ViewerItem[] = match.table.map((t) => ({
-    card: t.card,
-    caption: tableCaption(t),
-    selectable: mode?.group === 'table' && !t.mine,
-    selected: selected.includes(t.card.id),
-  }));
+  const confirmLabel = match.phase === 'vote' ? '确认投票' : '确认出牌';
+  const canConfirm =
+    !busy &&
+    (match.phase === 'vote'
+      ? canVote && votes.length >= 1
+      : canStage && staged.length === needCards && (match.phase !== 'story' || clue.trim().length > 0));
 
-  const submit = async () => {
-    if (!mode) return;
-    let ok = false;
-    if (match.phase === 'story') ok = await run('story', { card: selected[0], clue });
-    else if (match.phase === 'submit') ok = await run('submit', { cards: selected });
-    else if (match.phase === 'vote') ok = await run('vote', { cards: selected });
-    if (ok) setSelected([]);
-  };
-
-  const status = useMemo(() => {
+  const waiting = useMemo(() => {
     if (match.paused) return '人数不足，已暂停';
-    if (!isPlayer) return '';
+    if (!isPlayer) return '观战中';
     switch (match.phase) {
       case 'story':
         return isStoryteller ? '' : `等待 ${storyteller.username} 说书`;
       case 'submit':
-        if (isStoryteller || match.mySubmission.length > 0) return '等待其他玩家出牌';
-        return '';
+        return isStoryteller || match.mySubmission.length > 0 ? '等待其他玩家出牌' : '';
       case 'vote':
-        if (isStoryteller || match.myVotes.length > 0) return '等待投票';
-        return '';
+        return isStoryteller || match.myVotes.length > 0 ? '等待其他玩家投票' : '';
       default:
         return '';
     }
   }, [match, isPlayer, isStoryteller, storyteller]);
 
-  const canSubmit =
-    mode !== null &&
-    selected.length >= mode.min &&
-    selected.length <= mode.max &&
-    (match.phase !== 'story' || clue.trim().length > 0) &&
-    !busy;
-
-  const actionLabel = match.phase === 'vote' ? '投票' : '出牌';
+  // Face-down cards appear in the middle as players commit, then flip over.
+  const playedCount = match.seats.reduce((n, s, i) => n + (i === match.storyteller ? (match.clue ? 1 : 0) : s.submitted ? match.cardsPerListener : 0), 0);
+  const backs = Array.from({ length: playedCount }, (_, i) => i);
   const showTable = match.phase === 'vote' || match.phase === 'reveal';
+
+  const left = view.slots.slice(0, 5);
+  const right = view.slots.slice(5, 10);
 
   return (
     <>
       <section className="match-head">
         <div className="match-progress">
-          <span>第 {match.round}/{match.totalRounds} 轮</span>
-          <span className="dot-sep">·</span>
-          <span>{Math.min(match.turnIndex + 1, match.totalTurns)}/{match.totalTurns}</span>
+          第 {match.round}/{match.totalRounds} 轮 · {Math.min(match.turnIndex + 1, match.totalTurns)}/{match.totalTurns}
         </div>
-        <span className={`phase-pill phase-${match.phase} ${match.paused ? 'paused' : ''}`}>
+        <span className={`phase-pill phase-${match.phase}${match.paused ? ' paused' : ''}`}>
           {phaseText[match.phase] ?? ''}
-          {secondsLeft > 0 && <span className={`timer ${secondsLeft <= 10 && !match.paused ? 'urgent' : ''}`}>{secondsLeft}s</span>}
+          {secondsLeft > 0 && <span className={`timer${secondsLeft <= 10 && !match.paused ? ' urgent' : ''}`}>{secondsLeft}s</span>}
         </span>
         <button className="link-btn" onClick={() => setHistoryOpen(true)}>记录</button>
       </section>
 
-      <ul className="seat-strip">
-        {match.seats.map((s, i) => {
-          const acted = match.phase === 'submit' ? s.submitted : match.phase === 'vote' ? s.voted : false;
-          const delta = match.phase === 'reveal' ? match.deltas?.[i] ?? 0 : 0;
-          return (
-            <li key={s.username} className={`seat ${i === match.storyteller ? 'teller' : ''} ${s.left ? 'left' : ''} ${!s.online && !s.left ? 'offline' : ''} ${i === seat ? 'me' : ''}`}>
-              <span className="seat-name">{s.username}</span>
-              <span className="seat-score">
-                {s.score}
-                {delta > 0 && <span className="delta">+{delta}</span>}
-              </span>
-              <span className="seat-mark">
-                {i === match.storyteller ? '说书' : s.left ? '离开' : acted ? '✓' : ''}
-              </span>
-            </li>
-          );
-        })}
-      </ul>
+      <section className="board">
+        <div className="seat-column">
+          {left.map((slot) => (
+            <SeatSpot key={slot.slot} slot={slot} match={match} canSit={false} onSit={() => undefined} />
+          ))}
+        </div>
 
-      <section className="clue-box">
-        <span className="clue-teller">{storyteller.username}</span>
-        {match.clue ? <p className="clue-text">「{match.clue}」</p> : <p className="clue-text muted">…</p>}
-        {match.phase === 'reveal' && match.outcome && outcomeText[match.outcome] && (
-          <span className={`outcome outcome-${match.outcome}`}>{outcomeText[match.outcome]}</span>
-        )}
+        <div className="table-area" ref={tableRef}>
+          <div className={`clue-plate${match.clue ? '' : ' empty'}`}>
+            <span className="clue-teller">{storyteller.username}</span>
+            <p className="clue-words">{match.clue ? `「${match.clue}」` : '正在构思描述'}</p>
+            {match.phase === 'reveal' && match.outcome && outcomeText[match.outcome] && (
+              <span className={`outcome outcome-${match.outcome}`}>{outcomeText[match.outcome]}</span>
+            )}
+          </div>
+
+          {showTable ? (
+            <TableLayout
+              items={match.table}
+              render={(card: TableView) => {
+                const selected = votes.includes(card.card.id);
+                const voted = match.myVotes.includes(card.card.id);
+                return (
+                  <button
+                    key={card.card.id}
+                    className={`card-tile table-card${selected ? ' selected' : ''}${card.mine ? ' mine' : ''}${card.isStory ? ' story' : ''}${voted ? ' voted' : ''}`}
+                    {...tablePeek.bind(card.card.id)}
+                  >
+                    <img src={card.card.thumb} alt="" loading="lazy" draggable={false} />
+                    {match.phase === 'reveal' ? (
+                      <span className="card-caption">
+                        <span className="owner">{card.isStory ? '★ ' : ''}{name(card.owner)}</span>
+                        {card.voters && card.voters.length > 0 && <span className="votes">{card.voters.length}</span>}
+                      </span>
+                    ) : card.mine ? (
+                      <span className="card-caption"><span className="owner">我的</span></span>
+                    ) : null}
+                  </button>
+                );
+              }}
+            />
+          ) : (
+            <TableLayout items={backs} render={(i: number) => <span className="card-tile card-back" key={i} />} />
+          )}
+
+          {waiting && <p className={`status-line${match.paused ? ' paused' : ''}`}>{waiting}</p>}
+        </div>
+
+        <div className="seat-column">
+          {right.map((slot) => (
+            <SeatSpot key={slot.slot} slot={slot} match={match} canSit={false} onSit={() => undefined} />
+          ))}
+        </div>
       </section>
 
-      {status && <p className={`status-line ${match.paused ? 'paused' : ''}`}>{status}</p>}
-
-      {isStoryteller && match.storyCard && match.phase !== 'reveal' && (
-        <section className="played-row">
-          <span className="played-label">我的主角卡</span>
-          <img className="mini-card" src={match.storyCard.thumb} alt="" />
-        </section>
-      )}
-      {match.phase === 'submit' && match.mySubmission.length > 0 && (
-        <section className="played-row">
-          <span className="played-label">已出</span>
-          {match.mySubmission.map((c) => <img key={c.id} className="mini-card" src={c.thumb} alt="" />)}
-        </section>
-      )}
-
-      {showTable && (
-        <section className="table-grid" data-count={match.table.length}>
-          {match.table.map((t, i) => {
-            const isSel = selected.includes(t.card.id);
-            const voted = match.myVotes.includes(t.card.id);
-            return (
-              <button
-                key={t.card.id}
-                className={`card-tile ${isSel ? 'selected' : ''} ${t.mine ? 'mine' : ''} ${t.isStory ? 'story' : ''} ${voted ? 'voted' : ''}`}
-                onClick={() => setViewing({ group: 'table', index: i })}
-              >
-                <img src={t.card.thumb} alt="" loading="lazy" draggable={false} />
-                {match.phase === 'reveal' ? (
-                  <span className="card-caption">
-                    <span className="owner">{t.isStory ? '★ ' : ''}{name(t.owner)}</span>
-                    {t.voters && t.voters.length > 0 && <span className="votes">{t.voters.length} 票</span>}
-                  </span>
-                ) : t.mine ? (
-                  <span className="card-caption"><span className="owner">我的</span></span>
-                ) : voted ? (
-                  <span className="card-caption"><span className="owner">已投</span></span>
-                ) : null}
+      {canStage && (
+        <section className={`stage-tray${drag?.over ? ' active' : ''}`}>
+          {stagedCards.length === 0 ? (
+            <span className="stage-hint">把手牌拖到这里</span>
+          ) : (
+            stagedCards.map((card) => (
+              <button className="card-tile staged-card" key={card.id} {...stagePeek.bind(card.id)}>
+                <img src={card.thumb} alt="" draggable={false} />
               </button>
-            );
-          })}
+            ))
+          )}
         </section>
       )}
 
-      {match.phase === 'story' && isStoryteller && !match.paused && (
-        <section className="clue-input-row">
-          <textarea
-            className="input clue-input"
-            value={clue}
-            maxLength={60}
-            rows={2}
-            placeholder="描述"
-            onChange={(e) => setClue(e.target.value)}
-          />
-        </section>
+      {match.phase === 'story' && isStoryteller && playing && (
+        <textarea
+          className="input clue-input"
+          value={clue}
+          maxLength={60}
+          rows={2}
+          placeholder="描述"
+          onChange={(e) => setClue(e.target.value)}
+        />
       )}
 
-      {mode && (
+      {(canStage || canVote) && (
         <div className="sticky-action">
-          <button className="btn primary wide" disabled={!canSubmit} onClick={() => void submit()}>
-            {actionLabel}
-            {mode.max > 1 && <span className="sel-count">{selected.length}/{mode.max}</span>}
+          <button className="btn primary wide" disabled={!canConfirm} onClick={() => void commit()}>
+            {confirmLabel}
+            {(match.phase === 'vote' ? match.maxVotes > 1 : needCards > 1) && (
+              <span className="sel-count">{match.phase === 'vote' ? votes.length : staged.length}/{match.phase === 'vote' ? match.maxVotes : needCards}</span>
+            )}
           </button>
         </div>
       )}
@@ -240,31 +277,33 @@ export default function RoomMatch({ view, match, run, busy, clockOffset }: Props
         </div>
       )}
 
-      {isPlayer && match.hand.length > 0 && (
-        <section className={`hand ${mode?.group === 'hand' ? 'active' : ''}`}>
-          <div className="hand-row">
-            {match.hand.map((card, i) => (
+      {isPlayer && hand.length > 0 && (
+        <section className={`hand-fan${canStage ? ' active' : ''}`} style={{ '--hand-count': hand.length } as React.CSSProperties}>
+          {hand.map((card, index) => {
+            const mid = (hand.length - 1) / 2;
+            const offset = index - mid;
+            const dragging = handPeek.dragId === card.id;
+            const style = {
+              '--i': index,
+              '--angle': `${offset * Math.min(7, 44 / hand.length)}deg`,
+              '--lift': `${Math.abs(offset) ** 1.6 * 2}px`,
+              ...(dragging && drag ? { transform: `translate(${drag.dx}px, ${drag.dy}px) scale(1.04)`, zIndex: 40 } : {}),
+            } as React.CSSProperties;
+            return (
               <button
                 key={card.id}
-                className={`card-tile hand-card ${selected.includes(card.id) ? 'selected' : ''}`}
-                onClick={() => setViewing({ group: 'hand', index: i })}
+                className={`card-tile fan-card${dragging ? ' dragging' : ''}`}
+                style={style}
+                {...handPeek.bind(card.id)}
               >
                 <img src={card.thumb} alt="" loading="lazy" draggable={false} />
               </button>
-            ))}
-          </div>
+            );
+          })}
         </section>
       )}
 
-      {viewing && (
-        <CardViewer
-          items={viewing.group === 'hand' ? handItems : tableItems}
-          index={viewing.index}
-          onIndex={(index) => setViewing({ ...viewing, index })}
-          onToggle={(card) => toggle(card, viewing.group)}
-          onClose={() => setViewing(null)}
-        />
-      )}
+      {peekCard && <CardPeek card={peekCard} caption={peekCaption} />}
       {historyOpen && <HistorySheet match={match} onClose={() => setHistoryOpen(false)} />}
     </>
   );

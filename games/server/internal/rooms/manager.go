@@ -44,6 +44,11 @@ var (
 	errNotPlay  = errf(http.StatusConflict, "游戏未在进行中")
 )
 
+// AvatarResolver supplies forum avatars; lookups happen outside room locks.
+type AvatarResolver interface {
+	URL(ctx context.Context, username string) string
+}
+
 // Persister is the subset of the store the rooms need.
 type Persister interface {
 	SaveRoom(code string, state []byte)
@@ -57,23 +62,38 @@ type Manager struct {
 	userRoom map[string]string
 
 	deck      *cards.Catalogue
+	avatars   AvatarResolver
 	persist   Persister
 	idle      time.Duration
 	allowBots bool
 	logf      func(string, ...any)
 }
 
-func NewManager(deck *cards.Catalogue, persist Persister, idle time.Duration, allowBots bool, logf func(string, ...any)) *Manager {
+func NewManager(deck *cards.Catalogue, avatars AvatarResolver, persist Persister, idle time.Duration, allowBots bool, logf func(string, ...any)) *Manager {
 	return &Manager{
 		rooms:     map[string]*Room{},
 		userRoom:  map[string]string{},
 		deck:      deck,
+		avatars:   avatars,
 		persist:   persist,
 		idle:      idle,
 		allowBots: allowBots,
 		logf:      logf,
 	}
 }
+
+// avatar looks up a forum avatar. Call it before taking a room lock.
+func (m *Manager) avatar(user string) string {
+	if m.avatars == nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	return m.avatars.URL(ctx, user)
+}
+
+// Assets exposes the deck's artwork URLs.
+func (m *Manager) Assets() map[string]string { return m.deck.Assets() }
 
 // AllowBots reports whether development bots may be added.
 func (m *Manager) AllowBots() bool { return m.allowBots }
@@ -145,6 +165,13 @@ func (m *Manager) Create(user string) (string, error) {
 		code = newCode()
 	}
 	now := time.Now()
+	m.mu.Unlock()
+	avatar := m.avatar(user)
+	m.mu.Lock()
+	if cur, ok := m.userRoom[user]; ok {
+		m.mu.Unlock()
+		return "", errf(http.StatusConflict, "你已在房间 %s 中", cur)
+	}
 	r := &Room{
 		mgr:        m,
 		rng:        newRng(),
@@ -153,7 +180,7 @@ func (m *Manager) Create(user string) (string, error) {
 		Host:       user,
 		Status:     StatusLobby,
 		Settings:   dixit.DefaultSettings(),
-		Members:    []Member{{Username: user, Role: RolePlayer}},
+		Members:    []Member{{Username: user, Role: RolePlayer, Avatar: avatar}},
 		CreatedAt:  now,
 		lastActive: now,
 	}
@@ -162,6 +189,7 @@ func (m *Manager) Create(user string) (string, error) {
 	m.mu.Unlock()
 
 	r.mu.Lock()
+	r.Slots[0] = user
 	r.save()
 	r.mu.Unlock()
 	return code, nil
@@ -200,7 +228,8 @@ func (m *Manager) Join(user, code string) error {
 	if err := m.reserve(user, code); err != nil {
 		return err
 	}
-	err := m.do(code, func(r *Room) error { return r.join(user) })
+	avatar := m.avatar(user)
+	err := m.do(code, func(r *Room) error { return r.join(user, avatar) })
 	if err != nil {
 		m.release(user, code)
 	}
@@ -260,6 +289,11 @@ func (m *Manager) AddBot(user, code string) error {
 
 func (m *Manager) RemoveBot(user, code, name string) error {
 	return m.do(code, func(r *Room) error { return r.removeBot(user, name) })
+}
+
+// Sit moves a player to a free place at the table.
+func (m *Manager) Sit(user, code string, slot int) error {
+	return m.do(code, func(r *Room) error { return r.sit(user, slot) })
 }
 
 func (m *Manager) Start(user, code string) error {

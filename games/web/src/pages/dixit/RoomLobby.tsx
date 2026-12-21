@@ -1,4 +1,6 @@
 import type { RoomView, Settings } from '../../api';
+import Avatar from '../../components/Avatar';
+import SeatSpot from '../../components/SeatSpot';
 import Stepper, { Toggle } from '../../components/Stepper';
 import type { Confirm, RunAction } from '../DixitRoomPage';
 
@@ -7,65 +9,91 @@ interface Props {
   run: RunAction;
   busy: boolean;
   setConfirm: (c: Confirm) => void;
+  onInvite: () => void;
 }
 
-export default function RoomLobby({ view, run, busy, setConfirm }: Props) {
+export default function RoomLobby({ view, run, busy, setConfirm, onInvite }: Props) {
   const isHost = view.host === view.you.username;
-  const players = view.members.filter((m) => m.role === 'player');
+  const seated = view.slots.filter((s) => s.username);
   const spectators = view.members.filter((m) => m.role === 'spectator');
   const s = view.settings;
   const update = (patch: Partial<Settings>) => void run('settings', { settings: { ...s, ...patch } });
-  const deckNeeded = players.length * s.handSize;
-  const canStart = players.length >= view.minPlayers && players.length <= view.maxPlayers && deckNeeded <= view.deckSize;
+  const deckNeeded = seated.length * s.handSize;
+  const canStart = seated.length >= view.minPlayers && deckNeeded <= view.deckSize;
+  const canSit = view.you.role !== 'spectator' || seated.length < view.maxPlayers;
 
   const transfer = (to: string) =>
     setConfirm({ message: `将房主转让给 ${to}？`, label: '转让', action: () => void run('transfer', { to }) });
 
   return (
     <>
-      <section className="panel">
-        <h2 className="panel-title">
-          玩家 <span className="count">{players.length}/{view.maxPlayers}</span>
-        </h2>
-        <ul className="member-list">
-          {players.map((m) => (
-            <li key={m.username} className={`member ${m.online ? '' : 'offline'}`}>
-              <span className="avatar" aria-hidden="true">{m.username.slice(0, 1)}</span>
-              <span className="member-name">{m.username}</span>
-              {m.username === view.host && <span className="tag brand">房主</span>}
-              {m.username === view.you.username && <span className="tag">我</span>}
-              {m.bot && <span className="tag">机器人</span>}
-              {isHost && m.bot && (
-                <button className="link-btn" onClick={() => void run('removebot', { to: m.username })}>移除</button>
-              )}
-              {isHost && !m.bot && m.username !== view.you.username && (
-                <button className="link-btn" onClick={() => transfer(m.username)}>转让房主</button>
-              )}
-            </li>
+      <section className="board lobby-board">
+        <div className="seat-column">
+          {view.slots.slice(0, 5).map((slot) => (
+            <SeatSpot key={slot.slot} slot={slot} match={null} canSit={canSit} onSit={(n) => void run('sit', { slot: n })} />
           ))}
-        </ul>
-        {isHost && view.allowBots && (
-          <button
-            className="btn add-bot"
-            disabled={busy || players.length >= view.maxPlayers}
-            onClick={() => void run('addbot')}
-          >
-            添加机器人
-          </button>
-        )}
-        {spectators.length > 0 && (
-          <>
-            <h3 className="sub-title">观战</h3>
-            <ul className="member-list compact">
-              {spectators.map((m) => (
-                <li key={m.username} className={`member ${m.online ? '' : 'offline'}`}>
-                  <span className="member-name">{m.username}</span>
+        </div>
+        <div className="table-area lobby-table">
+          <p className="room-code-label">房间码</p>
+          <button className="room-code" onClick={onInvite}>{view.code}</button>
+          <p className="seat-count">{seated.length}/{view.maxPlayers} 人</p>
+        </div>
+        <div className="seat-column">
+          {view.slots.slice(5, 10).map((slot) => (
+            <SeatSpot key={slot.slot} slot={slot} match={null} canSit={canSit} onSit={(n) => void run('sit', { slot: n })} />
+          ))}
+        </div>
+      </section>
+
+      {isHost && (
+        <div className="lobby-tools">
+          {view.allowBots && (
+            <button className="btn" disabled={busy || seated.length >= view.maxPlayers} onClick={() => void run('addbot')}>
+              添加机器人
+            </button>
+          )}
+          {seated.some((slot) => slot.bot) && (
+            <button
+              className="btn"
+              disabled={busy}
+              onClick={() => void run('removebot', { to: [...seated].reverse().find((slot) => slot.bot)?.username })}
+            >
+              移除机器人
+            </button>
+          )}
+        </div>
+      )}
+
+      {isHost && seated.some((slot) => !slot.bot && !slot.you) && (
+        <section className="panel">
+          <h2 className="panel-title">房主</h2>
+          <ul className="member-list">
+            {seated
+              .filter((slot) => !slot.bot && !slot.you)
+              .map((slot) => (
+                <li key={slot.username} className="member">
+                  <Avatar username={slot.username!} avatar={slot.avatar} size={30} />
+                  <span className="member-name">{slot.username}</span>
+                  <button className="link-btn" onClick={() => transfer(slot.username!)}>转让</button>
                 </li>
               ))}
-            </ul>
-          </>
-        )}
-      </section>
+          </ul>
+        </section>
+      )}
+
+      {spectators.length > 0 && (
+        <section className="panel">
+          <h2 className="panel-title">观战 <span className="count">{spectators.length}</span></h2>
+          <ul className="member-list compact">
+            {spectators.map((m) => (
+              <li key={m.username} className={`member${m.online ? '' : ' offline'}`}>
+                <Avatar username={m.username} avatar={m.avatar} size={26} />
+                <span className="member-name">{m.username}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section className="panel">
         <h2 className="panel-title">设置</h2>
@@ -83,7 +111,7 @@ export default function RoomLobby({ view, run, busy, setConfirm }: Props) {
         <div className="sticky-action">
           {deckNeeded > view.deckSize && <p className="error-text">牌库 {view.deckSize} 张，当前需要 {deckNeeded} 张</p>}
           <button className="btn primary wide" disabled={!canStart || busy} onClick={() => void run('start')}>
-            {players.length < view.minPlayers ? `至少 ${view.minPlayers} 人开始` : '开始游戏'}
+            {seated.length < view.minPlayers ? `至少 ${view.minPlayers} 人开始` : '开始游戏'}
           </button>
         </div>
       )}

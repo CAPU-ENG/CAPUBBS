@@ -52,10 +52,14 @@ func (r *Room) addBot(user string) error {
 	if r.Status != StatusLobby {
 		return errNotLobby
 	}
-	if r.playerCount() >= dixit.MaxPlayers {
+	if len(r.seatedPlayers()) >= dixit.MaxPlayers {
 		return errf(http.StatusConflict, "座位已满")
 	}
-	r.Members = append(r.Members, Member{Username: r.nextBotName(), Role: RolePlayer, Bot: true})
+	name := r.nextBotName()
+	if !r.takeSlot(name) {
+		return errf(http.StatusConflict, "座位已满")
+	}
+	r.Members = append(r.Members, Member{Username: name, Role: RolePlayer, Bot: true})
 	return nil
 }
 
@@ -71,6 +75,7 @@ func (r *Room) removeBot(user, name string) error {
 		return errf(http.StatusBadRequest, "该机器人不在房间中")
 	}
 	r.Members = append(r.Members[:i], r.Members[i+1:]...)
+	r.freeSlot(name)
 	return nil
 }
 

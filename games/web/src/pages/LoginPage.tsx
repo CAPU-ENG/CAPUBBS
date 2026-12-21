@@ -11,7 +11,7 @@ export default function LoginPage({ onSignedIn }: { onSignedIn: () => void }) {
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!username.trim() || !password) {
-      setError('请输入 ID 和密码');
+      setError('请输入论坛账号和密码');
       return;
     }
     setBusy(true);
@@ -37,7 +37,7 @@ export default function LoginPage({ onSignedIn }: { onSignedIn: () => void }) {
       <form className="login-form" onSubmit={submit}>
         <h1 className="login-title">游戏</h1>
         <label className="field">
-          <span className="field-label">ID</span>
+          <span className="field-label">论坛账号</span>
           <input
             className="input"
             value={username}
@@ -50,7 +50,7 @@ export default function LoginPage({ onSignedIn }: { onSignedIn: () => void }) {
           />
         </label>
         <label className="field">
-          <span className="field-label">密码</span>
+          <span className="field-label">论坛密码</span>
           <span className="field-input">
             <input
               className="input"

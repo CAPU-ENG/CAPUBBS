@@ -34,6 +34,7 @@ const (
 type Member struct {
 	Username string `json:"username"`
 	Role     Role   `json:"role"`
+	Avatar   string `json:"avatar,omitempty"`
 	// Bot marks a seat the server plays, available in development only.
 	Bot bool `json:"bot,omitempty"`
 }
@@ -46,11 +47,16 @@ type Sub struct {
 	C    chan []byte
 }
 
+// SlotCount is the number of places around the table; players pick one.
+const SlotCount = dixit.MaxPlayers
+
 type Room struct {
 	mgr *Manager
 	mu  sync.Mutex
 	rng *mrand.Rand
 
+	// Slots holds the username sitting in each place, "" when free.
+	Slots     [SlotCount]string
 	Code      string
 	Host      string
 	Status    Status
@@ -83,6 +89,74 @@ func (r *Room) member(user string) int {
 	return -1
 }
 
+func (r *Room) slotOf(user string) int {
+	for i, name := range r.Slots {
+		if name == user && name != "" {
+			return i
+		}
+	}
+	return -1
+}
+
+func (r *Room) takeSlot(user string) bool {
+	if r.slotOf(user) >= 0 {
+		return true
+	}
+	for i, name := range r.Slots {
+		if name == "" {
+			r.Slots[i] = user
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Room) freeSlot(user string) {
+	if i := r.slotOf(user); i >= 0 {
+		r.Slots[i] = ""
+	}
+}
+
+// seatedPlayers lists the players in table order.
+func (r *Room) seatedPlayers() []string {
+	var out []string
+	for _, name := range r.Slots {
+		if name != "" {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// sit moves a player to a free place before the match starts.
+func (r *Room) sit(user string, slot int) error {
+	if r.Status != StatusLobby {
+		return errNotLobby
+	}
+	if slot < 0 || slot >= SlotCount {
+		return errf(http.StatusBadRequest, "座位不存在")
+	}
+	i := r.member(user)
+	if i < 0 {
+		return errNotIn
+	}
+	if r.Slots[slot] == user {
+		return nil
+	}
+	if r.Slots[slot] != "" {
+		return errf(http.StatusConflict, "该座位已有人")
+	}
+	if r.Members[i].Role == RoleSpectator {
+		if len(r.seatedPlayers()) >= dixit.MaxPlayers {
+			return errf(http.StatusConflict, "座位已满")
+		}
+		r.Members[i].Role = RolePlayer
+	}
+	r.freeSlot(user)
+	r.Slots[slot] = user
+	return nil
+}
+
 func (r *Room) playerCount() int {
 	n := 0
 	for _, m := range r.Members {
@@ -93,7 +167,7 @@ func (r *Room) playerCount() int {
 	return n
 }
 
-func (r *Room) join(user string) error {
+func (r *Room) join(user, avatar string) error {
 	if i := r.member(user); i >= 0 {
 		if r.Members[i].Bot {
 			return errf(http.StatusConflict, "该名称已被房间内的机器人占用")
@@ -103,20 +177,20 @@ func (r *Room) join(user string) error {
 	switch r.Status {
 	case StatusLobby:
 		role := RolePlayer
-		if r.playerCount() >= dixit.MaxPlayers {
+		if r.playerCount() >= dixit.MaxPlayers || !r.takeSlot(user) {
 			role = RoleSpectator
 		}
-		r.Members = append(r.Members, Member{Username: user, Role: role})
+		r.Members = append(r.Members, Member{Username: user, Role: role, Avatar: avatar})
 	default:
 		// Only seated players may come back into a match; others watch.
 		if r.Game != nil {
 			if seat := r.Game.SeatOf(user); seat >= 0 && !r.seatIsBot(seat) {
 				r.Game.SetLeft(seat, false)
-				r.Members = append(r.Members, Member{Username: user, Role: RolePlayer})
+				r.Members = append(r.Members, Member{Username: user, Role: RolePlayer, Avatar: avatar})
 				return nil
 			}
 		}
-		r.Members = append(r.Members, Member{Username: user, Role: RoleSpectator})
+		r.Members = append(r.Members, Member{Username: user, Role: RoleSpectator, Avatar: avatar})
 	}
 	return nil
 }
@@ -127,6 +201,9 @@ func (r *Room) leave(user string) error {
 		return errNotIn
 	}
 	r.Members = append(r.Members[:i], r.Members[i+1:]...)
+	if r.Status == StatusLobby {
+		r.freeSlot(user)
+	}
 	if r.Status == StatusPlaying && r.Game != nil {
 		if seat := r.Game.SeatOf(user); seat >= 0 {
 			r.Game.SetLeft(seat, true)
@@ -166,12 +243,7 @@ func (r *Room) start(user string) error {
 	if r.Status != StatusLobby {
 		return errNotLobby
 	}
-	var players []string
-	for _, m := range r.Members {
-		if m.Role == RolePlayer {
-			players = append(players, m.Username)
-		}
-	}
+	players := r.seatedPlayers()
 	g, err := dixit.New(players, r.Settings, r.mgr.deck.IDs(), r.rng)
 	if err != nil {
 		return errf(http.StatusBadRequest, "%s", err.Error())
@@ -192,11 +264,11 @@ func (r *Room) toLobby() {
 	r.Paused = false
 	r.deadline = time.Time{}
 	r.stopTimer()
-	players := r.playerCount()
 	for i := range r.Members {
-		if r.Members[i].Role == RoleSpectator && players < dixit.MaxPlayers {
-			r.Members[i].Role = RolePlayer
-			players++
+		if r.Members[i].Role == RoleSpectator && len(r.seatedPlayers()) < dixit.MaxPlayers {
+			if r.takeSlot(r.Members[i].Username) {
+				r.Members[i].Role = RolePlayer
+			}
 		}
 	}
 }
@@ -430,18 +502,19 @@ func (r *Room) broadcast() {
 
 // snapshot is the persisted form of a room.
 type snapshot struct {
-	Code       string         `json:"code"`
-	Host       string         `json:"host"`
-	Status     Status         `json:"status"`
-	Settings   dixit.Settings `json:"settings"`
-	Members    []Member       `json:"members"`
-	Game       *dixit.Game    `json:"game"`
-	CreatedAt  time.Time      `json:"createdAt"`
-	StartedAt  time.Time      `json:"startedAt"`
-	PhaseKey   string         `json:"phaseKey"`
-	Deadline   time.Time      `json:"deadline"`
-	Paused     bool           `json:"paused"`
-	RemainingM int64          `json:"remainingMs"`
+	Slots      [SlotCount]string `json:"slots"`
+	Code       string            `json:"code"`
+	Host       string            `json:"host"`
+	Status     Status            `json:"status"`
+	Settings   dixit.Settings    `json:"settings"`
+	Members    []Member          `json:"members"`
+	Game       *dixit.Game       `json:"game"`
+	CreatedAt  time.Time         `json:"createdAt"`
+	StartedAt  time.Time         `json:"startedAt"`
+	PhaseKey   string            `json:"phaseKey"`
+	Deadline   time.Time         `json:"deadline"`
+	Paused     bool              `json:"paused"`
+	RemainingM int64             `json:"remainingMs"`
 }
 
 func (r *Room) save() {
@@ -449,7 +522,7 @@ func (r *Room) save() {
 		return
 	}
 	b, err := json.Marshal(snapshot{
-		Code: r.Code, Host: r.Host, Status: r.Status, Settings: r.Settings,
+		Slots: r.Slots, Code: r.Code, Host: r.Host, Status: r.Status, Settings: r.Settings,
 		Members: r.Members, Game: r.Game, CreatedAt: r.CreatedAt, StartedAt: r.StartedAt,
 		PhaseKey: r.phaseKey, Deadline: r.deadline, Paused: r.Paused,
 		RemainingM: r.remaining.Milliseconds(),
@@ -462,14 +535,23 @@ func (r *Room) save() {
 }
 
 func fromSnapshot(m *Manager, s snapshot) *Room {
-	return &Room{
+	r := &Room{
 		mgr: m, rng: newRng(), subs: map[*Sub]struct{}{},
-		Code: s.Code, Host: s.Host, Status: s.Status, Settings: s.Settings,
+		Slots: s.Slots, Code: s.Code, Host: s.Host, Status: s.Status, Settings: s.Settings,
 		Members: s.Members, Game: s.Game, CreatedAt: s.CreatedAt, StartedAt: s.StartedAt,
 		phaseKey: s.PhaseKey, deadline: s.Deadline, Paused: s.Paused,
 		remaining:  time.Duration(s.RemainingM) * time.Millisecond,
 		lastActive: time.Now(),
 	}
+	// Rooms saved before seating existed keep their join order.
+	if r.seatedPlayers() == nil {
+		for _, mem := range r.Members {
+			if mem.Role == RolePlayer {
+				r.takeSlot(mem.Username)
+			}
+		}
+	}
+	return r
 }
 
 // AsError unwraps a rooms error for HTTP responses.

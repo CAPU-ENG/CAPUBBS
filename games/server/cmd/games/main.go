@@ -98,7 +98,7 @@ func main() {
 	if allowBots {
 		logf("bots: enabled, hosts can fill seats with 机器人")
 	}
-	mgr := rooms.NewManager(deck, st, idle, allowBots, logf)
+	mgr := rooms.NewManager(deck, auth.NewAvatars(db), st, idle, allowBots, logf)
 	saved, err := st.LoadRooms(context.Background())
 	if err != nil {
 		log.Fatalf("load rooms: %v", err)
@@ -126,6 +126,7 @@ func main() {
 		Rooms:          mgr,
 		WebDir:         env("GAMES_WEB_DIR", "../web/dist"),
 		Forum:          auth.NewForum(forumAPI),
+		AssetBase:      strings.TrimRight(env("GAMES_ASSET_BASE", ""), "/"),
 		CardDir:        cardDir,
 		CookieDomain:   strings.ToLower(strings.TrimPrefix(env("GAMES_COOKIE_DOMAIN", ""), ".")),
 		OriginPatterns: origins,

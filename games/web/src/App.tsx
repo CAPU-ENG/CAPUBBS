@@ -1,12 +1,21 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type Me } from './api';
 import { matchRoute, navigate, usePath } from './router';
+import { GameInfoProvider } from './useGameInfo';
 import HomePage from './pages/HomePage';
 import LoginPage from './pages/LoginPage';
 import DixitLobbyPage from './pages/DixitLobbyPage';
 import DixitRoomPage from './pages/DixitRoomPage';
 
 export default function App() {
+  return (
+    <GameInfoProvider>
+      <Routes />
+    </GameInfoProvider>
+  );
+}
+
+function Routes() {
   const path = usePath();
   const route = matchRoute(path);
   const [me, setMe] = useState<Me | null>(null);

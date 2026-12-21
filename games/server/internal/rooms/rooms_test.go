@@ -37,11 +37,18 @@ func (s *memStore) SaveMatch(context.Context, string, string, time.Time, time.Ti
 	return nil
 }
 
+// fakeAvatars gives every player a predictable avatar path.
+type fakeAvatars struct{}
+
+func (fakeAvatars) URL(_ context.Context, username string) string {
+	return "/bbsimg/icons/" + username + ".png"
+}
+
 func newTestManager() (*Manager, *memStore) { return newTestManagerBots(false) }
 
 func newTestManagerBots(allowBots bool) (*Manager, *memStore) {
 	st := &memStore{rooms: map[string][]byte{}}
-	return NewManager(cards.Placeholder(120, "/p/"), st, time.Hour, allowBots, func(string, ...any) {}), st
+	return NewManager(cards.Placeholder(120, "/p/"), fakeAvatars{}, st, time.Hour, allowBots, func(string, ...any) {}), st
 }
 
 func must(t *testing.T, err error) {
@@ -279,4 +286,98 @@ func TestRestoreFromSnapshot(t *testing.T) {
 		t.Fatal("no grace period")
 	}
 	m2.Stop()
+}
+
+func TestSeatingAndSitting(t *testing.T) {
+	m, _, code, users := setupRoom(t, 3)
+	v, err := m.View(users[0], code)
+	must(t, err)
+	if len(v.Slots) != SlotCount {
+		t.Fatalf("slots %d", len(v.Slots))
+	}
+	// Joining fills the first free places in order.
+	for i, want := range []string{users[0], users[1], users[2], "", ""} {
+		if v.Slots[i].Username != want {
+			t.Fatalf("slot %d = %q, want %q", i, v.Slots[i].Username, want)
+		}
+	}
+	if !v.Slots[0].Host || !v.Slots[0].You || v.Slots[0].Avatar != "/bbsimg/icons/"+users[0]+".png" {
+		t.Fatalf("slot 0 %+v", v.Slots[0])
+	}
+	if v.You.Slot != 0 {
+		t.Fatalf("you.slot %d", v.You.Slot)
+	}
+
+	// A player may move to a free place but not onto someone else.
+	must(t, m.Sit(users[2], code, 7))
+	if err := m.Sit(users[1], code, 7); err == nil {
+		t.Fatal("sat on an occupied place")
+	}
+	if err := m.Sit(users[1], code, SlotCount); err == nil {
+		t.Fatal("sat outside the table")
+	}
+	v, _ = m.View(users[0], code)
+	if v.Slots[2].Username != "" || v.Slots[7].Username != users[2] {
+		t.Fatal("seat not moved")
+	}
+
+	// Table order, not join order, decides the match seats.
+	must(t, m.Sit(users[0], code, 9))
+	must(t, m.Start(users[0], code))
+	v, _ = m.View(users[0], code)
+	var order []string
+	for _, s := range v.Slots {
+		if s.Seat >= 0 {
+			order = append(order, s.Username)
+		}
+	}
+	if strings.Join(order, ",") != strings.Join([]string{users[1], users[2], users[0]}, ",") {
+		t.Fatalf("seat order %v", order)
+	}
+	for _, s := range v.Slots {
+		if s.Username != "" && v.Match.Seats[s.Seat].Username != s.Username {
+			t.Fatalf("slot %d maps to seat %d (%s)", s.Slot, s.Seat, v.Match.Seats[s.Seat].Username)
+		}
+	}
+	if err := m.Sit(users[0], code, 1); err == nil {
+		t.Fatal("moved seats during a match")
+	}
+}
+
+func TestLeavingFreesTheSeat(t *testing.T) {
+	m, _, code, users := setupRoom(t, 3)
+	must(t, m.Sit(users[1], code, 5))
+	must(t, m.Leave(users[1], code))
+	v, _ := m.View(users[0], code)
+	if v.Slots[5].Username != "" {
+		t.Fatal("seat still taken")
+	}
+	must(t, m.Join(users[1], code))
+	v, _ = m.View(users[0], code)
+	if v.Slots[1].Username != users[1] {
+		t.Fatalf("rejoin took slot %+v", v.Slots)
+	}
+}
+
+func TestTableIsLimitedToTenPlayers(t *testing.T) {
+	m, _ := newTestManager()
+	code, err := m.Create("u0")
+	must(t, err)
+	for i := 1; i < SlotCount; i++ {
+		must(t, m.Join(fmt.Sprintf("u%d", i), code))
+	}
+	must(t, m.Join("extra", code))
+	v, _ := m.View("extra", code)
+	if v.You.Role != RoleSpectator || v.You.Slot != -1 {
+		t.Fatalf("eleventh player %+v", v.You)
+	}
+	if err := m.Sit("extra", code, 3); err == nil {
+		t.Fatal("spectator took an occupied seat")
+	}
+	must(t, m.Leave("u3", code))
+	must(t, m.Sit("extra", code, 3))
+	v, _ = m.View("extra", code)
+	if v.You.Role != RolePlayer || v.You.Slot != 3 {
+		t.Fatalf("spectator did not sit down %+v", v.You)
+	}
 }
