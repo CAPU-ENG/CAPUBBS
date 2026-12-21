@@ -183,6 +183,7 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
   const fit = useTableFit(cardsRef, showTable ? match.table.length : early.length);
 
   const tellerSlot = view.slots.find((slot) => slot.seat === match.storyteller)?.slot ?? -1;
+  const compact = useCompactBoard(scrollRef);
   const left = view.slots.slice(0, 5);
   const right = view.slots.slice(5, 10);
 
@@ -200,8 +201,10 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
         <span className="phase-side end">第 {Math.min(match.turnIndex + 1, match.totalTurns)}/{match.totalTurns} 回合</span>
       </section>
 
-      <TellerDrop host={scrollRef} slot={tellerSlot} tick={phaseKey} />
-      <div className="board-scroll" ref={scrollRef}>
+      {/* On a short screen every player must stay visible: seats squeeze
+          together and the droplet, which needs room, is left out. */}
+      {!compact && <TellerDrop host={scrollRef} slot={tellerSlot} tick={phaseKey} />}
+      <div className={`board-scroll${compact ? ' compact' : ''}`} ref={scrollRef}>
       <section className="board">
         <div className="seat-column">
           {left.map((slot) => (
@@ -379,6 +382,25 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
   );
 }
 
+// Height one seat column needs at full size: five seats of
+// 46 (avatar) + 3 + 13 (gap under the droplet) + 16 (ID) + 3 + 14 (note),
+// four 14px gaps, 26 + 4 column padding and 8 + 8 board padding.
+const FULL_BOARD_HEIGHT = 5 * 95 + 4 * 14 + 30 + 16;
+
+function useCompactBoard(ref: React.RefObject<HTMLDivElement | null>) {
+  const [compact, setCompact] = useState(false);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const check = () => setCompact(element.clientHeight < FULL_BOARD_HEIGHT);
+    check();
+    const observer = new ResizeObserver(check);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref]);
+  return compact;
+}
+
 type Side = 'left' | 'right';
 interface DropShape {
   /** Distance from the screen edge to the avatar centre. */
@@ -509,9 +531,16 @@ function TellerDrop({ host, slot, tick }: { host: React.RefObject<HTMLDivElement
     };
 
     measure(false);
-    const observer = new ResizeObserver(() => measure(true));
+    // ResizeObserver reports once right after observe(); treating that as a
+    // resize would snap the slide to its end, so only real changes count.
+    let last = `${element.clientWidth}x${element.clientHeight}`;
+    const observer = new ResizeObserver(() => {
+      const size = `${element.clientWidth}x${element.clientHeight}`;
+      if (size === last) return;
+      last = size;
+      measure(true);
+    });
     observer.observe(element);
-    if (element.offsetParent) observer.observe(element.offsetParent);
     return () => observer.disconnect();
   }, [host, slot, tick]);
 

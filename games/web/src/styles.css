@@ -543,6 +543,17 @@ h1, h2, h3, p { margin: 0; }
 /* In a match every ID sits below the storyteller droplet's head
    (head radius 36px vs. avatar radius 23px), so the droplet never covers it. */
 .board-scroll .seat-id { margin-top: 13px; }
+/* Short screens: no droplet, seats squeezed so all ten stay in view. */
+.board-scroll.compact .board { padding: 4px 0; }
+.board-scroll.compact .seat-column { gap: 2px; padding: 2px 0; }
+.board-scroll.compact .seat-spot { gap: 2px; }
+.board-scroll.compact .seat-circle,
+.board-scroll.compact .seat-circle .avatar { width: 36px !important; height: 36px !important; }
+.board-scroll.compact .seat-id { margin-top: 0; height: 0.875rem; line-height: 0.875rem; }
+.board-scroll.compact .seat-note { height: 0.75rem; line-height: 0.75rem; }
+@media (max-height: 700px) {
+  :root { --hand-h: 140px; }
+}
 
 /* Storyteller droplet: one curve that leaves the screen edge at the top,
    swells into a head around the avatar and returns at the bottom. */
