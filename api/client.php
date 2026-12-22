@@ -680,8 +680,18 @@ require_once __DIR__.'/../config/api-routing.php';
         echo '</capu>';
     }
 
+    // 上传前必须登录：与其他接口一样读取 POST 中的 token
+    function requireuploadlogin() {
+        $user=request(array("ask"=>"getuser"));
+        if(!isset($user[0]['username'])||!is_string($user[0]['username'])||$user[0]['username']==='') {
+            echo '<capu><info><code>3</code><msg>请先登录</msg></info></capu>';
+            exit;
+        }
+    }
+
     // Legacy use only (Android?)
     function uploadfile_legacy() {
+        requireuploadlogin();
         $random=mt_rand(0,999999999);
         while (file_exists("../bbsimg/upload/$random.gif"))
             $random=mt_rand(0,999999999);
@@ -704,6 +714,7 @@ require_once __DIR__.'/../config/api-routing.php';
 
     // Legacy use only (iOS cliennt version < 4.1 & and/or Android?)
     function uploadimage_legacy() {
+        requireuploadlogin();
         $data=@$_POST['image'];
         $data=base64_decode($data);
         $random=mt_rand(0,999999999);
@@ -725,6 +736,7 @@ require_once __DIR__.'/../config/api-routing.php';
 
     // Use this one for all future uploads
     function upload() {
+        requireuploadlogin();
         $extension=strtolower(@$_POST['extension']);
         $file=$_FILES['file'];
         if(!preg_match('/^[a-z0-9]{1,9}$/', $extension)||!$file||$file['error']!=UPLOAD_ERR_OK) {
