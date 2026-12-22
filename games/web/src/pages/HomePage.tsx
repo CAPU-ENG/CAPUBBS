@@ -22,7 +22,7 @@ export default function HomePage() {
           <span className="resume-action">返回</span>
         </button>
       )}
-      <section className="banner-row">
+      <section className="banner-list">
         {games.map((game) => {
           const art = game.art || asset('banner');
           const logo = asset(game.logo);

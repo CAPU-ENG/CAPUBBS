@@ -281,18 +281,8 @@ h1, h2, h3, p { margin: 0; }
   cursor: pointer;
 }
 .resume-action { font-size: 0.875rem; }
-.banner-row {
-  display: flex;
-  gap: 12px;
-  overflow-x: auto;
-  scroll-snap-type: x mandatory;
-  margin: 0 -14px;
-  padding: 8px 14px 4px;
-  scrollbar-width: none;
-}
-.banner-row::-webkit-scrollbar { display: none; }
-/* Narrower than the row, so the next game shows at the edge. */
-.banner-row .banner { flex: 0 0 88%; aspect-ratio: 12 / 5; scroll-snap-align: center; cursor: pointer; }
+.banner-list { display: flex; flex-direction: column; gap: 12px; padding: 8px 0 4px; }
+.banner-list .banner { flex: none; aspect-ratio: 12 / 5; cursor: pointer; }
 
 /* Dixit lobby */
 .lobby-panel { display: flex; flex-direction: column; gap: 14px; padding-top: 8px; }
