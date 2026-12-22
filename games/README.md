@@ -1,6 +1,6 @@
 # 游戏平台（/games）
 
-独立于论坛的游戏平台，入口 `https://chexie.net/games/`。平台自带登录页，账号与论坛同一套（共用 `token` Cookie），不跳转到论坛页面；首个游戏为《纸言片语》。
+独立于论坛的游戏平台，目前运行在测试服，入口 `https://chexiecdn.top/games/`。平台自带登录页，账号与论坛同一套（由 chexie.net 确认登录态），不跳转到论坛页面；首个游戏为《纸言片语》。
 
 整个平台是一个 Go 服务，同时提供前端页面、JSON 接口和 WebSocket，打包为一个 Docker 容器。Web 服务器只需把 `/games` 整段转发给容器，不参与论坛的新旧分流。
 
@@ -220,7 +220,35 @@ location /games {
 
 `Host` 必须原样传给容器，否则同源校验会拒绝写操作和 WebSocket。
 
-## 正式服（capu2026）
+## 当前部署：测试服（ssh forum）
+
+- 目录 `/srv/capubbs-games`：`compose.yaml`、`games.env`（0600）、`cards/dixit.json`、运行镜像的 `Dockerfile`。
+  镜像标签固定为 `capubbs-games:live`，端口只监听 `127.0.0.1:8090`。
+- 数据库：宿主机 MariaDB 的 `capubbs_games` 库，经 `/run/mysqld` socket 连接；用户 `games` 只能对该库增删改查，
+  表由 root 按 `schema.sql` 建好。
+- 登录态、头像：`GAMES_FORUM_API_URL=https://chexie.net/api/api.php`，注册链接 `GAMES_FORUM_BASE=https://chexie.net`，
+  头像 `GAMES_ASSET_BASE=https://asset.chexiecdn.top`，`GAMES_COOKIE_DOMAIN` 留空。
+- 分流：80/443 由 MetroVenture 测试站（`/opt/metroventure-test`）的 Caddy 占用，它加载 `/srv/caddy-sites/*.caddy`，
+  其中 `chexiecdn.caddy` 把 `/games` 转发到容器（共用 Docker 网络 `caddy-sites`），首页跳转 `/games/`，其余 404。
+  修改该文件后需重启 `metroventure-test-app-1`；部署 MetroVenture 时游戏连接会断开几秒并自动重连。
+- CDN/COS 的 Referer 白名单需包含 `chexiecdn.top`，否则卡面和头像返回 403。
+
+服务器内存小，不在上面编译：本地构建 `web/dist` 和 linux/amd64 二进制（`CGO_ENABLED=0 GOOS=linux GOARCH=amd64`），
+放进 `tool/games-forum/pkg` 后传到上述目录，再执行：
+
+```bash
+docker build -t capubbs-games:<短 SHA> .
+docker tag capubbs-games:live capubbs-games:previous
+docker tag capubbs-games:<短 SHA> capubbs-games:live
+docker compose up -d
+```
+
+回滚：`docker tag capubbs-games:previous capubbs-games:live && docker compose up -d`。
+
+## 正式服（capu2026，已停用）
+
+容器已停止，以下为原部署方式，恢复时参考。其中数据库只读 `userinfo` 的授权对应提交 `e0154e1c` 之前的实现。
+
 
 - 容器：`/data/capubbs/stack/compose.yaml` 中的 `games` 服务（`capubbs-games`），与 `capubbs-web`、`db`
   同在 compose 网络内，不对外开放端口。镜像标签不写进 `.env`（论坛的 release.sh 会整体改写它），

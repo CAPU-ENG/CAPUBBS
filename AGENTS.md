@@ -63,6 +63,7 @@
 ## 9. 游戏平台（`games/`）
 
 1. `/games` 游戏平台是独立于论坛的 Go 服务（`games/server`）与前端（`games/web`），以独立 Docker 容器部署；不得将其并入 `forum/`、`bbs/` 或 `api/`。
-2. 游戏服务只读论坛 `userinfo` 表识别登录态，不得写入论坛表；游戏数据仅写入 `games_*` 表。
+2. 游戏服务通过 chexie.net 的论坛接口（`api/api.php`）确认登录态、读取头像，不直接读写论坛表；游戏数据仅写入 `games_*` 表。
+   - 当前游戏运行在测试服（`ssh forum`），地址为 `https://chexiecdn.top/games/`。此条仅适用于这一部署方式；以后部署回正式服时，须改回“只读论坛 `userinfo` 表识别登录态，不得写入论坛表”，并同步恢复相应实现（提交 `e0154e1c` 之前的 `games/server/internal/auth`）。
 3. 本地验证游戏平台时，论坛登录仍通过 `php -S` 启动本地服务，游戏服务通过 `go run`（或本地 Docker）启动；规则与房间逻辑须通过 `go test` 验证。此条为第 1.2 条在游戏平台上的补充。
 
