@@ -247,7 +247,10 @@ docker compose up -d
 
 ## 正式服（capu2026，已停用）
 
-容器已停止，以下为原部署方式，恢复时参考。其中数据库只读 `userinfo` 的授权对应提交 `e0154e1c` 之前的实现。
+容器已停止，`chexie.net/games` 由 Apache 临时跳转（302）到 `https://chexiecdn.top/games`，保留后面的路径和参数。
+搬回时用 `/data/capubbs/stack/apache-site.conf.before-games-redirect-*` 中的代理配置替换跳转规则，再启动容器。
+
+以下为原部署方式，恢复时参考。其中数据库只读 `userinfo` 的授权对应提交 `e0154e1c` 之前的实现。
 
 
 - 容器：`/data/capubbs/stack/compose.yaml` 中的 `games` 服务（`capubbs-games`），与 `capubbs-web`、`db`
