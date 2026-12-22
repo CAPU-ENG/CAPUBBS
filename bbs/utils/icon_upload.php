@@ -36,6 +36,12 @@
         reportWithCode(1, '无法识别的图片格式');
     }
 
+    // 注册时尚未登录，未登录的上传按 IP 限制次数
+    $user = getuser();
+    if ($user['username'] === '' && !capubbs_guest_avatar_upload_allowed($_SERVER['REMOTE_ADDR'])) {
+        reportWithCode(3, '上传过于频繁，请稍后再试');
+    }
+
     $datePath = date('Y') . '/' . date('m') . '/';
     $folder = '../../bbsimg/icons/user_upload_by_day/' . $datePath;
     $urlroot = 'user_upload_by_day/' . $datePath;

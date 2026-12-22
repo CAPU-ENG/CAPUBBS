@@ -681,9 +681,12 @@ require_once __DIR__.'/../config/api-routing.php';
     }
 
     // 上传前必须登录：与其他接口一样读取 POST 中的 token
-    function requireuploadlogin() {
+    function isuploadloggedin() {
         $user=request(array("ask"=>"getuser"));
-        if(!isset($user[0]['username'])||!is_string($user[0]['username'])||$user[0]['username']==='') {
+        return isset($user[0]['username'])&&is_string($user[0]['username'])&&$user[0]['username']!=='';
+    }
+    function requireuploadlogin() {
+        if(!isuploadloggedin()) {
             echo '<capu><info><code>3</code><msg>请先登录</msg></info></capu>';
             exit;
         }
@@ -736,7 +739,9 @@ require_once __DIR__.'/../config/api-routing.php';
 
     // Use this one for all future uploads
     function upload() {
-        requireuploadlogin();
+        // 注册时尚未登录，只放行头像，并按 IP 限制次数
+        $guest=!isuploadloggedin();
+        if($guest&&@$_POST['type']!=='icon') requireuploadlogin();
         $extension=strtolower(@$_POST['extension']);
         $file=$_FILES['file'];
         if(!preg_match('/^[a-z0-9]{1,9}$/', $extension)||!$file||$file['error']!=UPLOAD_ERR_OK) {
@@ -771,6 +776,11 @@ require_once __DIR__.'/../config/api-routing.php';
         }
         else if(preg_match('/^(php\d?|phtml|phar|pht|pl|cgi|py|sh|shtml|html?|xhtml|svg|htaccess|js|jsp|asp|aspx)$/', $extension)){
             echo '<capu><info><code>14</code><msg>不支持的文件类型</msg></info></capu>';
+            exit;
+        }
+
+        if($guest&&!capubbs_guest_avatar_upload_allowed($_SERVER['REMOTE_ADDR'])) {
+            echo '<capu><info><code>2</code><msg>上传过于频繁，请稍后再试</msg></info></capu>';
             exit;
         }
 

@@ -319,6 +319,40 @@ function upsert_user_sigs($con, $username, $sigs, $sig_types) {
     return null;
 }
 
+// 未登录上传头像的次数限制：同一 IP 一小时内最多 $max 次，由 client.php 与 icon_upload.php 共用。
+// 允许时记录本次并返回 true；达到上限或计数文件不可用时返回 false。
+function capubbs_guest_avatar_upload_allowed($ip, $max = 20, $window = 3600) {
+    $packed = @inet_pton($ip);
+    // IPv6 按 /64 网段计数，避免在同一网段内更换地址绕过
+    if ($packed !== false && strlen($packed) === 16) $packed = substr($packed, 0, 8);
+    $key = sha1($packed === false ? (string)$ip : $packed);
+    $file = @fopen(sys_get_temp_dir() . '/capubbs-guest-avatar-uploads.json', 'c+');
+    if (!$file) return false;
+    if (!flock($file, LOCK_EX)) {
+        fclose($file);
+        return false;
+    }
+    $now = time();
+    $records = json_decode((string)stream_get_contents($file), true);
+    if (!is_array($records)) $records = array();
+    foreach ($records as $record_key => $times) {
+        $recent = array();
+        foreach ((array)$times as $time) {
+            if ($time > $now - $window) $recent[] = $time;
+        }
+        if ($recent) $records[$record_key] = $recent;
+        else unset($records[$record_key]);
+    }
+    $allowed = !isset($records[$key]) || count($records[$key]) < $max;
+    if ($allowed) $records[$key][] = $now;
+    rewind($file);
+    ftruncate($file, 0);
+    $saved = fwrite($file, json_encode($records)) !== false && fflush($file);
+    flock($file, LOCK_UN);
+    fclose($file);
+    return $allowed && $saved;
+}
+
 // Parse the 'limit' parameter for recentpost/recentrely APIs.
 // Returns: 10 (default), null (no limit), or positive int N.
 function _parse_limit($raw, $default=10) {
