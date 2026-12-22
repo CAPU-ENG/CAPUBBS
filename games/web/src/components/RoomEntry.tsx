@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { api, type GameId, type Me } from '../api';
 import { navigate, roomPath } from '../router';
 
@@ -39,42 +39,56 @@ export default function RoomEntry({ game, me }: { game: GameId; me: Me }) {
   );
 }
 
+const CODE_LENGTH = 4;
+const DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
+
+/** Four digits on a keypad of its own; the last one enters the room. */
 function JoinDialog({ game, onClose }: { game: GameId; onClose: () => void }) {
   const [code, setCode] = useState('');
-  const [error, setError] = useState('');
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const press = (digit: string) => setCode((c) => (c + digit).slice(0, CODE_LENGTH));
+  const erase = () => setCode((c) => c.slice(0, -1));
 
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (!/^\d{4}$/.test(code)) {
-      setError('房间码为 4 位数字');
-      return;
-    }
-    navigate(roomPath(game, code));
+  useEffect(() => {
+    if (code.length === CODE_LENGTH) navigate(roomPath(game, code));
+  }, [code, game]);
+
+  // Takes focus off the button that opened the dialog, so real keyboards type here.
+  useEffect(() => dialogRef.current?.focus(), []);
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (/^\d$/.test(event.key)) press(event.key);
+    else if (event.key === 'Backspace') erase();
+    else if (event.key === 'Escape') onClose();
   };
 
   return (
     <div className="overlay" role="presentation" onClick={onClose}>
-      <form className="dialog" role="dialog" aria-modal="true" aria-label="加入房间" onClick={(e) => e.stopPropagation()} onSubmit={submit}>
+      <div
+        className="dialog join-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="加入房间"
+        tabIndex={-1}
+        ref={dialogRef}
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={onKeyDown}
+      >
         <p className="dialog-message">输入房间码</p>
-        <input
-          className="input code-input"
-          value={code}
-          maxLength={4}
-          autoFocus
-          inputMode="numeric"
-          autoComplete="off"
-          spellCheck={false}
-          onChange={(e) => {
-            setCode(e.target.value.replace(/\D/g, ''));
-            setError('');
-          }}
-        />
-        {error && <p className="error-text">{error}</p>}
-        <div className="dialog-actions">
-          <button className="btn" type="button" onClick={onClose}>取消</button>
-          <button className="btn primary" type="submit" disabled={code.length !== 4}>加入</button>
+        <div className="code-cells" role="status" aria-label={`房间码 ${code}`}>
+          {Array.from({ length: CODE_LENGTH }, (_, i) => (
+            <span key={i} className={`code-cell${i === code.length ? ' next' : ''}`}>{code[i]}</span>
+          ))}
         </div>
-      </form>
+        <div className="keypad">
+          {DIGITS.map((digit) => (
+            <button key={digit} type="button" className="key" onClick={() => press(digit)}>{digit}</button>
+          ))}
+          <button type="button" className="key text" onClick={onClose}>取消</button>
+          <button type="button" className="key" onClick={() => press('0')}>0</button>
+          <button type="button" className="key text" disabled={!code} onClick={erase}>删除</button>
+        </div>
+      </div>
     </div>
   );
 }
