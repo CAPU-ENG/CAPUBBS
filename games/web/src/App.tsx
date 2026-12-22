@@ -36,7 +36,7 @@ function Routes() {
   }, [refreshMe, path]);
 
   useEffect(() => {
-    document.title = route.name === 'home' ? 'Games' : '纸言片语';
+    document.title = route.name === 'home' ? 'Games' : '只言片语';
   }, [route.name]);
 
   if (error && !me) {

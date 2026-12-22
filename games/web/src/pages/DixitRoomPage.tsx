@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, type Me, type SlotView } from '../api';
 import { navigate, roomPath } from '../router';
 import { useRoom, type GoneReason } from '../useRoom';
+import { copyText } from '../copy';
+import { useFullscreen } from '../fullscreen';
 import TopBar from '../components/TopBar';
 import ConfirmDialog from '../components/ConfirmDialog';
 import RulesSheet from '../components/RulesSheet';
@@ -36,7 +38,8 @@ interface Props {
 }
 
 export default function DixitRoomPage({ code, me, onLeft }: Props) {
-  const { view, error, gone, connected, clockOffset } = useRoom(code);
+  const { view, error, gone, connected, clockOffset } = useRoom(code, onLeft);
+  useFullscreen();
   const [toast, setToast] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
@@ -76,19 +79,14 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
 
   const copyInvite = async () => {
     const url = `${window.location.origin}${roomPath(code)}`;
-    try {
-      await navigator.clipboard.writeText(url);
-      setToast('邀请链接已复制');
-    } catch {
-      setToast(url);
-    }
+    setToast((await copyText(url)) ? '邀请链接已复制' : url);
   };
 
   if (gone === 'dissolved' || gone === 'left') return null;
   if (gone) {
     return (
       <main className="page">
-        <TopBar title="纸言片语" back="/games/dixit" />
+        <TopBar title="只言片语" back="/games/dixit" />
         <section className="center-block">
           <p className="muted">{goneText[gone]}</p>
           <button className="btn primary" onClick={() => navigate('/games/dixit', true)}>返回大厅</button>
@@ -100,7 +98,7 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
   if (error || !view) {
     return (
       <main className="page">
-        <TopBar title="纸言片语" back="/games/dixit" />
+        <TopBar title="只言片语" back="/games/dixit" />
         <section className="center-block">
           {error ? (
             <>
@@ -157,7 +155,7 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
   return (
     <main className={`page room-page status-${view.status}${tone ? ` ${tone}` : ''}`}>
       <TopBar
-        title="纸言片语"
+        title="只言片语"
         back="/games/dixit"
         live={connected}
         hideUser

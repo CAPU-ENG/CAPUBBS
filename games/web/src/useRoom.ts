@@ -17,7 +17,8 @@ interface RoomState {
   clockOffset: number;
 }
 
-export function useRoom(code: string) {
+/** onSignedOut runs when the session has ended; the page then asks to sign in and returns here. */
+export function useRoom(code: string, onSignedOut: () => void) {
   const [state, setState] = useState<RoomState>({ view: null, error: '', gone: null, connected: false, clockOffset: 0 });
   const goneRef = useRef(false);
 
@@ -111,7 +112,10 @@ export function useRoom(code: string) {
         trying = false;
         if (disposed) return;
         const status = err instanceof ApiError ? err.status : 0;
-        if (status === 404) markGone('missing');
+        if (status === 401) {
+          onSignedOut();
+          lost();
+        } else if (status === 404) markGone('missing');
         else if (status === 403 && joined) markGone('left');
         else if (status > 0 && status < 500) {
           setState((s) => ({ ...s, error: err instanceof Error ? err.message : '加载失败' }));
@@ -150,7 +154,7 @@ export function useRoom(code: string) {
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('online', refresh);
     };
-  }, [code, accept, markGone]);
+  }, [code, accept, markGone, onSignedOut]);
 
   return state;
 }

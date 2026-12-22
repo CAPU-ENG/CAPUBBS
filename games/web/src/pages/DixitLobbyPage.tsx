@@ -55,7 +55,7 @@ export default function DixitLobbyPage({ me }: { me: Me }) {
       className={`page lobby-page${scroll.solid ? ' bar-solid' : ''}`}
       style={{ '--bar-p': scroll.progress } as React.CSSProperties}
     >
-      <TopBar title="纸言片语" back="/games/" immersive />
+      <TopBar title="只言片语" back="/games/" immersive />
       <section className="hero-banner" ref={heroRef}>
         {banner && (
           <img
@@ -108,12 +108,11 @@ function JoinDialog({ onClose }: { onClose: () => void }) {
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    const clean = code.trim().toUpperCase();
-    if (!/^[0-9A-F]{8}$/.test(clean)) {
-      setError('房间码为 8 位字符');
+    if (!/^\d{4}$/.test(code)) {
+      setError('房间码为 4 位数字');
       return;
     }
-    navigate(roomPath(clean));
+    navigate(roomPath(code));
   };
 
   return (
@@ -123,21 +122,20 @@ function JoinDialog({ onClose }: { onClose: () => void }) {
         <input
           className="input code-input"
           value={code}
-          maxLength={8}
+          maxLength={4}
           autoFocus
-          inputMode="text"
-          autoCapitalize="characters"
+          inputMode="numeric"
           autoComplete="off"
           spellCheck={false}
           onChange={(e) => {
-            setCode(e.target.value.replace(/[^0-9a-fA-F]/g, '').toUpperCase());
+            setCode(e.target.value.replace(/\D/g, ''));
             setError('');
           }}
         />
         {error && <p className="error-text">{error}</p>}
         <div className="dialog-actions">
           <button className="btn" type="button" onClick={onClose}>取消</button>
-          <button className="btn primary" type="submit" disabled={code.length !== 8}>加入</button>
+          <button className="btn primary" type="submit" disabled={code.length !== 4}>加入</button>
         </div>
       </form>
     </div>

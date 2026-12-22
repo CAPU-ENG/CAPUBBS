@@ -202,7 +202,7 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
       </section>
 
       {/* On a short screen every player must stay visible: seats squeeze
-          together and the droplet, which needs room, is left out. */}
+          together and the storyteller marker, which needs room, is left out. */}
       {!compact && <TellerDrop host={scrollRef} slot={tellerSlot} tick={phaseKey} />}
       <div className={`board-scroll${compact ? ' compact' : ''}`} ref={scrollRef}>
       <section className="board">
@@ -310,8 +310,8 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
             const raised = handPeek.peekId === card.id;
             const style = {
               '--i': index,
-              '--angle': `${offset * Math.min(7, 44 / hand.length)}deg`,
-              '--lift': `${Math.abs(offset) ** 1.6 * 2}px`,
+              '--angle': `${offset * Math.min(5, 30 / hand.length)}deg`,
+              '--lift': `${Math.abs(offset) ** 1.6 * 1.4}px`,
               ...(dragging && drag ? { transform: `translate(${drag.dx}px, ${drag.dy}px) scale(1.04)`, zIndex: 40 } : {}),
             } as React.CSSProperties;
             return (
@@ -384,9 +384,9 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
 }
 
 // Height one seat column needs at full size: five seats of
-// 46 (avatar) + 3 + 13 (gap under the droplet) + 16 (ID) + 3 + 14 (note),
-// four 14px gaps, 26 + 4 column padding and 8 + 8 board padding.
-const FULL_BOARD_HEIGHT = 5 * 95 + 4 * 14 + 30 + 16;
+// 46 (avatar) + 3 + 8 (gap under the marker) + 16 (ID) + 3 + 14 (note),
+// four 10px gaps, 10 + 4 column padding and 8 + 8 board padding.
+const FULL_BOARD_HEIGHT = 5 * 90 + 4 * 10 + 14 + 16;
 
 function useCompactBoard(ref: React.RefObject<HTMLDivElement | null>) {
   const [compact, setCompact] = useState(false);
@@ -419,8 +419,7 @@ interface Tween {
   duration: number;
 }
 
-const HEAD_RADIUS = 36;
-const FILLET_RATIO = 0.8;
+const HEAD_RADIUS = 30;
 const SLIDE_MS = 520;
 const RETRACT_MS = 300;
 const GROW_MS = 380;
@@ -437,9 +436,8 @@ function tweenAt(tween: Tween, now: number): { shape: DropShape; done: boolean }
   };
 }
 
-// dropPath draws the droplet: a round head around the avatar joined to the
-// screen edge, where it flares out on two concave circular arcs. The arcs
-// scale with the head, so a bigger head also reaches further along the edge.
+// dropPath draws the marker: a circle around the avatar joined to the screen
+// edge by a rectangle of the same height.
 function dropPath(side: Side, width: number, height: number, { cx, cy, a }: DropShape) {
   if (a < 0.002 || height <= 0) return '';
   const left = side === 'left';
@@ -447,22 +445,17 @@ function dropPath(side: Side, width: number, height: number, { cx, cy, a }: Drop
   const y = (v: number) => v.toFixed(1);
   const c = cx * a;
   const r = HEAD_RADIUS * a;
-  const f = Math.min(c, r * FILLET_RATIO);
-  // Mirroring for the right edge flips every arc's direction.
-  const cw = left ? 1 : 0;
-  const ccw = left ? 0 : 1;
   return [
-    `M${x(0)},${y(cy - r - f)}`,
-    `A${f.toFixed(1)},${f.toFixed(1)} 0 0 ${ccw} ${x(f)},${y(cy - r)}`,
+    `M${x(0)},${y(cy - r)}`,
     `L${x(c)},${y(cy - r)}`,
-    `A${r.toFixed(1)},${r.toFixed(1)} 0 0 ${cw} ${x(c)},${y(cy + r)}`,
-    `L${x(f)},${y(cy + r)}`,
-    `A${f.toFixed(1)},${f.toFixed(1)} 0 0 ${ccw} ${x(0)},${y(cy + r + f)}`,
+    // Mirroring for the right edge flips the arc's direction.
+    `A${r.toFixed(1)},${r.toFixed(1)} 0 0 ${left ? 1 : 0} ${x(c)},${y(cy + r)}`,
+    `L${x(0)},${y(cy + r)}`,
     'Z',
   ].join(' ');
 }
 
-// TellerDrop is the phase-coloured droplet behind the storyteller's avatar.
+// TellerDrop is the phase-coloured marker behind the storyteller's avatar.
 // When the storyteller changes it slides along the edge, or draws back into
 // one edge and swells out of the other.
 function TellerDrop({ host, slot, tick }: { host: React.RefObject<HTMLDivElement | null>; slot: number; tick: string }) {

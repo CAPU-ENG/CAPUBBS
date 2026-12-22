@@ -44,7 +44,11 @@ body {
 }
 body { overscroll-behavior-y: none; }
 button { font: inherit; color: inherit; }
-img { display: block; max-width: 100%; }
+/* Holding a finger on a card enlarges it: no selection and no image menu.
+   Images leave touches to the element around them. */
+body { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+input, textarea, .toast { -webkit-touch-callout: default; -webkit-user-select: text; user-select: text; }
+img { display: block; max-width: 100%; pointer-events: none; -webkit-user-drag: none; }
 h1, h2, h3, p { margin: 0; }
 
 .page {
@@ -374,6 +378,7 @@ h1, h2, h3, p { margin: 0; }
 /* Match: a fixed-height screen; only the board scrolls. */
 .room-page.status-playing {
   position: relative;
+  height: 100vh;
   height: 100dvh;
   min-height: 0;
   overflow: hidden;
@@ -527,8 +532,8 @@ h1, h2, h3, p { margin: 0; }
   padding-top: 4px;
 }
 .seat-column { display: flex; flex-direction: column; gap: 10px; }
-/* In a match the board fills the screen: the seat columns run the full
-   height and the table reaches all the way down to the fifth seat. */
+/* In a match the board fills the screen: the seats sit close together,
+   centred in the height, and the table uses all of it. */
 .board-scroll {
   position: relative;
   margin: 0 -8px;
@@ -538,12 +543,12 @@ h1, h2, h3, p { margin: 0; }
   overflow: hidden;
 }
 .board-scroll .board { height: 100%; align-items: stretch; padding: 8px 0; }
-.board-scroll .seat-column { position: relative; z-index: 1; justify-content: space-between; gap: 14px; padding: 26px 0 4px; }
+.board-scroll .seat-column { position: relative; z-index: 1; justify-content: center; gap: 10px; padding: 10px 0 4px; }
 .board-scroll .table-area { position: relative; z-index: 1; }
-/* In a match every ID sits below the storyteller droplet's head
-   (head radius 36px vs. avatar radius 23px), so the droplet never covers it. */
-.board-scroll .seat-id { margin-top: 13px; }
-/* Short screens: no droplet, seats squeezed so all ten stay in view. */
+/* In a match every ID sits below the storyteller marker
+   (radius 30px vs. avatar radius 23px), so the marker never covers it. */
+.board-scroll .seat-id { margin-top: 8px; }
+/* Short screens: no marker, seats squeezed so all ten stay in view. */
 .board-scroll.compact .board { padding: 4px 0; }
 .board-scroll.compact .seat-column { gap: 2px; padding: 2px 0; }
 .board-scroll.compact .seat-spot { gap: 2px; }
@@ -555,8 +560,8 @@ h1, h2, h3, p { margin: 0; }
   :root { --hand-h: 140px; }
 }
 
-/* Storyteller droplet: one curve that leaves the screen edge at the top,
-   swells into a head around the avatar and returns at the bottom. */
+/* Storyteller marker: a circle around the avatar joined to the screen edge
+   by a rectangle. */
 .teller-drop {
   position: absolute;
   left: 0;
@@ -775,6 +780,7 @@ button.seat-circle:active { background: var(--brand-soft); }
   font-size: 1.5rem;
   font-weight: 700;
   letter-spacing: 0.1em;
+  -webkit-user-select: all;
   user-select: all;
 }
 .seat-count { font-size: 0.75rem; opacity: 0.7; }
@@ -837,9 +843,15 @@ button.seat-circle:active { background: var(--brand-soft); }
 /* While a hand card is enlarged the hand stays above the overlay. */
 .hand-fan.peeking { z-index: 61; }
 .fan-card {
+  /* The outermost cards lean out by about a third of their width; the pitch
+     leaves room for that, so every card stays on the screen. */
+  --pitch: min(
+    calc(var(--card-w) * 0.52),
+    calc((min(100vw, 560px) - 8px - var(--card-w) * 1.65) / max(1, var(--hand-count) - 1))
+  );
   flex: none;
   width: var(--card-w);
-  margin-inline: calc(var(--card-w) * -0.24);
+  margin-inline: calc((var(--pitch) - var(--card-w)) / 2);
   transform-origin: 50% 120%;
   transform: rotate(var(--angle)) translateY(var(--lift));
   transition: transform 150ms ease-out, box-shadow 150ms;

@@ -1,4 +1,4 @@
-// Package rooms runs 纸言片语 rooms: membership, host, phase clocks, pausing,
+// Package rooms runs 只言片语 rooms: membership, host, phase clocks, pausing,
 // per-viewer state and live updates. Each room is guarded by its own mutex;
 // lock order is always room before manager.
 package rooms
@@ -6,12 +6,12 @@ package rooms
 import (
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	mrand "math/rand/v2"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -104,20 +104,36 @@ func newRng() *mrand.Rand {
 	return mrand.New(mrand.NewChaCha8(seed))
 }
 
-func newCode() string {
-	var b [4]byte
-	_, _ = rand.Read(b[:])
-	return strings.ToUpper(hex.EncodeToString(b[:]))
+const (
+	firstCode = 1000
+	codeCount = 9000
+	// Far above any real load; it keeps finding a free code quick.
+	maxRooms = codeCount / 2
+)
+
+// freeCode picks an unused 4-digit room code. Call it with m.mu held.
+func (m *Manager) freeCode() (string, error) {
+	if len(m.rooms) >= maxRooms {
+		return "", errf(http.StatusServiceUnavailable, "房间已满，请稍后再试")
+	}
+	for {
+		code := strconv.Itoa(firstCode + mrand.IntN(codeCount))
+		if m.rooms[code] == nil {
+			return code, nil
+		}
+	}
 }
 
-// NormalizeCode accepts codes in any case; it returns "" when malformed.
+// NormalizeCode trims a room code; it returns "" when malformed.
 func NormalizeCode(code string) string {
-	code = strings.ToUpper(strings.TrimSpace(code))
-	if len(code) != 8 {
+	code = strings.TrimSpace(code)
+	if len(code) != 4 {
 		return ""
 	}
-	if _, err := hex.DecodeString(code); err != nil {
-		return ""
+	for _, c := range code {
+		if c < '0' || c > '9' {
+			return ""
+		}
 	}
 	return code
 }
@@ -160,10 +176,6 @@ func (m *Manager) Create(user string) (string, error) {
 		m.mu.Unlock()
 		return "", errf(http.StatusConflict, "你已在房间 %s 中", cur)
 	}
-	code := newCode()
-	for m.rooms[code] != nil {
-		code = newCode()
-	}
 	now := time.Now()
 	m.mu.Unlock()
 	avatar := m.avatar(user)
@@ -171,6 +183,11 @@ func (m *Manager) Create(user string) (string, error) {
 	if cur, ok := m.userRoom[user]; ok {
 		m.mu.Unlock()
 		return "", errf(http.StatusConflict, "你已在房间 %s 中", cur)
+	}
+	code, err := m.freeCode()
+	if err != nil {
+		m.mu.Unlock()
+		return "", err
 	}
 	r := &Room{
 		mgr:        m,
@@ -413,6 +430,19 @@ func (m *Manager) Restore(rows []store.RoomRow) {
 			continue
 		}
 		m.mu.Lock()
+		renamed := false
+		if NormalizeCode(r.Code) == "" {
+			// Rooms from before 4-digit codes get a new one.
+			code, err := m.freeCode()
+			if err != nil {
+				m.mu.Unlock()
+				m.logf("restore %s: %v", r.Code, err)
+				continue
+			}
+			m.logf("restore: room %s is now %s", r.Code, code)
+			m.persist.DeleteRoom(r.Code)
+			r.Code, renamed = code, true
+		}
 		m.rooms[r.Code] = r
 		for _, mem := range r.Members {
 			if !mem.Bot {
@@ -422,6 +452,9 @@ func (m *Manager) Restore(rows []store.RoomRow) {
 		m.mu.Unlock()
 		r.mu.Lock()
 		r.resumeClock()
+		if renamed {
+			r.save()
+		}
 		r.mu.Unlock()
 	}
 }

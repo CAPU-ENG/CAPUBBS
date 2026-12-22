@@ -3,7 +3,7 @@ import TopBar from '../components/TopBar';
 import { useSession } from '../session';
 import { useGameInfo } from '../useGameInfo';
 
-const games = [{ id: 'dixit', name: '纸言片语', path: '/games/dixit', players: '3–10 人', logo: 'logo', art: 'banner' }];
+const games = [{ id: 'dixit', name: '只言片语', path: '/games/dixit', players: '3–10 人', logo: 'logo', art: 'banner' }];
 
 export default function HomePage() {
   const { asset } = useGameInfo();

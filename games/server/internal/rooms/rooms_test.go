@@ -527,3 +527,35 @@ func TestFinishedRoomClockStartsAtTheResults(t *testing.T) {
 		t.Fatal("results screen stayed open with an idle host")
 	}
 }
+
+func TestRoomCodesAreFourDigits(t *testing.T) {
+	m, _ := newTestManager()
+	seen := map[string]bool{}
+	for i := range 300 {
+		code, err := m.Create(fmt.Sprintf("u%d", i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if NormalizeCode(code) != code || code[0] == '0' || seen[code] {
+			t.Fatalf("code %q", code)
+		}
+		seen[code] = true
+	}
+	for _, bad := range []string{"", "123", "12345", "12a4", "BE81A5CB"} {
+		if NormalizeCode(bad) != "" {
+			t.Fatalf("%q accepted", bad)
+		}
+	}
+}
+
+func TestRestoreRenamesOldCodes(t *testing.T) {
+	m, _ := newTestManager()
+	m.Restore([]store.RoomRow{{Code: "BE81A5CB", State: []byte(`{"code":"BE81A5CB","host":"a","status":"lobby","members":[{"username":"a","role":"player"}]}`)}})
+	code := m.CurrentRoom("a")
+	if NormalizeCode(code) == "" {
+		t.Fatalf("code %q", code)
+	}
+	if v, err := m.View("a", code); err != nil || v.Code != code {
+		t.Fatalf("%+v %v", v, err)
+	}
+}

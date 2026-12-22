@@ -1,4 +1,4 @@
-// Package dixit holds the rules of 纸言片语. It is pure game state: no clocks,
+// Package dixit holds the rules of 只言片语. It is pure game state: no clocks,
 // no I/O. The room layer drives timeouts and decides who is present.
 package dixit
 
