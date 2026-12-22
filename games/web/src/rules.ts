@@ -6,7 +6,7 @@ export interface RuleSection {
 export const ANGEL_RULES: RuleSection[] = [
   {
     title: '许愿',
-    items: ['3–20 人，每人写下一个愿望，分配前可以修改。', '所有人都许愿后，由房主分配。'],
+    items: ['3–20 人，每人写下一个愿望，分配前可以修改。', '所有人都许愿后，房主确认并由系统随机分配。'],
   },
   {
     title: '分配',
