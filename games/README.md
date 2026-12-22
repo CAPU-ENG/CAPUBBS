@@ -11,7 +11,7 @@ games/
 │   └── internal/
 │       ├── dixit/           纸言片语规则（纯状态机，含单元测试）
 │       ├── rooms/           房间：成员、房主、计时、暂停、可见性裁剪、推送
-│       ├── auth/            论坛 token → 用户名（只读 userinfo）、登录转发
+│       ├── auth/            论坛 token → 用户名、头像、登录转发（全部走论坛接口）
 │       ├── store/           MySQL 持久化（房间快照、对局结果）与建表 SQL
 │       ├── cards/           卡牌清单与本地占位卡
 │       └── httpapi/         HTTP / WebSocket / 静态文件
@@ -29,6 +29,12 @@ games/
   （`GAMES_FORUM_API_URL`），再把返回的 token 写成与论坛一致的 Cookie
   （`path=/`、`SameSite=Lax`、HTTPS 下带 `Secure`、可选 `GAMES_COOKIE_DOMAIN`）。
   因此一次登录在 `/games` 与论坛之间通用，游戏服务也不会写入论坛表。
+- 登录态由论坛确认：服务拿 token 调论坛接口 `getuser`，不读论坛数据库。确认过的身份在内存中保留，
+  1 分钟内直接使用，15 分钟内边用边在后台复核，更久则等论坛答复；论坛连不上时，
+  已确认的身份最多继续有效 12 小时，对局不受影响。论坛明确拒绝的 token 立即失效。
+- 头像取自论坛接口 `user_profile`，缓存 10 分钟，取不到时沿用上一次的结果。
+- 部署在论坛以外的域名时留空 `GAMES_COOKIE_DOMAIN`：Cookie 只属于该域名（HTTPS 下为 `HttpOnly`），
+  玩家需要在该域名登录一次。
 - 登录失败的提示直接来自论坛接口；同一来源 5 分钟内最多 10 次尝试。
 - 退出登录会清除本站 Cookie，并调用论坛的 `logout`。与论坛一致，token 本身
   在有效期内仍可用，只是不再随浏览器发送。
@@ -45,6 +51,14 @@ games/
 - 揭晓后仍由房主点“下一回合”，或等揭晓时限自动推进。
 - 机器人不会成为房主；真人全部离开后房间直接解散。
 - 该选项默认关闭，线上不要开启。
+
+## 断线恢复
+
+- 服务端每 10 秒发一次心跳（协议 ping 加一条 `{"type":"beat"}`），没有回应即断开，并在日志中记录
+  房间、用户、来源、在线时长和断开原因。
+- 前端 25 秒收不到任何消息就视为断线，丢弃旧连接并重连（0.5 秒起，最长间隔 8 秒）；
+  网络恢复、或离开页面超过 10 秒后回来，立即换新连接。首次进入房间失败同样自动重试。
+- 接口请求 15 秒无响应即放弃，按钮恢复可用。
 
 ## 界面
 
@@ -141,13 +155,14 @@ cd games/web && npm run typecheck
 
 | 变量 | 说明 |
 | --- | --- |
-| `GAMES_DB_DSN` | MySQL 连接，需能读 `userinfo`、读写 `games_*` 表 |
+| `GAMES_DB_DSN` | MySQL 连接，只需读写 `games_*` 表，可以是独立的库 |
 | `GAMES_AUTO_MIGRATE` | 启动时建表（`server/internal/store/schema.sql`） |
 | `GAMES_DIXIT_MANIFEST` | 卡牌清单路径，空则使用占位卡 |
 | `GAMES_CARD_BASE` | 卡面 CDN 地址；与清单 `base` 同为空时由本服务直接提供图片 |
-| `GAMES_FORUM_API_URL` | 论坛账号接口地址，登录页依赖它；未设置时登录关闭 |
+| `GAMES_FORUM_API_URL` | 论坛账号接口地址，登录、登录态确认和头像都依赖它；未设置时无法登录 |
+| `GAMES_FORUM_BASE` | 论坛页面所在地址（注册链接），与论坛同域时留空 |
 | `GAMES_COOKIE_DOMAIN` | 会话 Cookie 域名（如 `chexie.net`），空则仅限当前主机 |
-| `GAMES_ASSET_BASE` | 论坛头像（`/bbsimg`）所在地址，本地跨端口时使用，线上留空 |
+| `GAMES_ASSET_BASE` | 论坛头像（`/bbsimg`）所在地址，与论坛不同域时填写 |
 | `GAMES_ALLOW_BOTS` | 允许房主添加机器人，仅本地开发使用，默认关闭 |
 | `GAMES_IDLE_MINUTES` | 无人在线的房间多久后关闭，默认 30 |
 
@@ -256,4 +271,4 @@ cd /data/capubbs/stack && sudo docker compose up -d --no-deps games
 | POST | `/games/api/dixit/rooms` | 创建房间，返回 `code` |
 | GET | `/games/api/dixit/rooms/{code}` | 房间视图（按查看者裁剪） |
 | POST | `/games/api/dixit/rooms/{code}/{action}` | `join` `leave` `dissolve` `transfer{to}` `settings{settings}` `start` `story{card,clue}` `submit{cards}` `vote{cards}` `next` `reset` |
-| GET | `/games/ws/dixit/{code}` | WebSocket，推送 `{"type":"state","room":…}` 与 `{"type":"gone","reason":…}` |
+| GET | `/games/ws/dixit/{code}` | WebSocket，推送 `{"type":"state","room":…}`、`{"type":"beat"}` 与 `{"type":"gone","reason":…}` |

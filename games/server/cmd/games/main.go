@@ -51,7 +51,7 @@ func main() {
 	logf := log.Printf
 	dsn := env("GAMES_DB_DSN", "")
 	if dsn == "" {
-		log.Fatal("GAMES_DB_DSN is required, e.g. user:pass@tcp(127.0.0.1:3306)/capubbs")
+		log.Fatal("GAMES_DB_DSN is required, e.g. user:pass@tcp(127.0.0.1:3306)/capubbs_games")
 	}
 	db, err := sql.Open("mysql", dsn)
 	if err != nil {
@@ -93,12 +93,18 @@ func main() {
 		logf("cards: no manifest configured, using %d placeholder cards", deck.Len())
 	}
 
+	forumAPI := env("GAMES_FORUM_API_URL", "")
+	if forumAPI == "" {
+		logf("login: GAMES_FORUM_API_URL is not set, nobody can sign in")
+	}
+	forum := auth.NewForum(forumAPI)
+
 	idle := time.Duration(envInt("GAMES_IDLE_MINUTES", 30)) * time.Minute
 	allowBots := envBool("GAMES_ALLOW_BOTS", false)
 	if allowBots {
 		logf("bots: enabled, hosts can fill seats with 机器人")
 	}
-	mgr := rooms.NewManager(deck, auth.NewAvatars(db), st, idle, allowBots, logf)
+	mgr := rooms.NewManager(deck, auth.NewAvatars(forum), st, idle, allowBots, logf)
 	saved, err := st.LoadRooms(context.Background())
 	if err != nil {
 		log.Fatalf("load rooms: %v", err)
@@ -112,21 +118,17 @@ func main() {
 	go st.Run(storeCtx, rooms.GameID, logf)
 	go mgr.RunJanitor(ctx)
 
-	forumAPI := env("GAMES_FORUM_API_URL", "")
-	if forumAPI == "" {
-		logf("login: GAMES_FORUM_API_URL is not set, sign-in is disabled")
-	}
-
 	var origins []string
 	if v := env("GAMES_ORIGIN_PATTERNS", ""); v != "" {
 		origins = strings.Split(v, ",")
 	}
 	api := &httpapi.Server{
-		Auth:           auth.New(db),
+		Auth:           auth.New(forum, logf),
 		Rooms:          mgr,
 		WebDir:         env("GAMES_WEB_DIR", "../web/dist"),
-		Forum:          auth.NewForum(forumAPI),
+		Forum:          forum,
 		AssetBase:      strings.TrimRight(env("GAMES_ASSET_BASE", ""), "/"),
+		ForumBase:      strings.TrimRight(env("GAMES_FORUM_BASE", ""), "/"),
 		CardDir:        cardDir,
 		CookieDomain:   strings.ToLower(strings.TrimPrefix(env("GAMES_COOKIE_DOMAIN", ""), ".")),
 		OriginPatterns: origins,

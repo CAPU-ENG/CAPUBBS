@@ -104,6 +104,7 @@ export interface SlotView {
 export interface GameInfo {
   assets: Record<string, string>;
   assetBase: string;
+  forumBase: string;
   minPlayers: number;
   maxPlayers: number;
 }
@@ -131,19 +132,31 @@ export class ApiError extends Error {
   }
 }
 
+/** On a lossy mobile link a request can hang for minutes; give up and let the caller retry. */
+const REQUEST_LIMIT = 15_000;
+
 async function request<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
   let response: Response;
+  let data: { error?: unknown } | null;
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), REQUEST_LIMIT);
   try {
     response = await fetch(`/games/api${path}`, {
       method,
       credentials: 'same-origin',
       headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal: controller.signal,
+    });
+    data = await response.json().catch((err) => {
+      if (controller.signal.aborted) throw err;
+      return null;
     });
   } catch {
     throw new ApiError('网络连接失败', 0);
+  } finally {
+    window.clearTimeout(timer);
   }
-  const data = await response.json().catch(() => null);
   if (!response.ok) {
     throw new ApiError((data && typeof data.error === 'string' && data.error) || '请求失败', response.status);
   }

@@ -28,6 +28,7 @@ type Server struct {
 	Auth           *auth.Authenticator
 	Forum          *auth.Forum
 	AssetBase      string // origin serving /bbsimg avatars; "" = same site
+	ForumBase      string // origin of the forum pages (registration); "" = same site
 	Rooms          *rooms.Manager
 	CardDir        string
 	WebDir         string
@@ -191,8 +192,15 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "暂时无法连接账号服务")
 		return
 	}
+	// The forum matches IDs loosely; take the stored spelling from the forum.
+	username, err := s.Auth.Confirm(r.Context(), token)
+	if err != nil {
+		s.Logf("login: confirm: %v", err)
+		writeError(w, http.StatusServiceUnavailable, "暂时无法连接账号服务")
+		return
+	}
 	http.SetCookie(w, s.tokenCookie(r, token, int(auth.TokenLifetime/time.Second)))
-	writeJSON(w, http.StatusOK, map[string]string{"username": body.Username})
+	writeJSON(w, http.StatusOK, map[string]string{"username": username})
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
@@ -211,7 +219,8 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 }
 
 // tokenCookie mirrors the attributes the forum uses for its session cookie so
-// both front ends share one session.
+// both front ends share one session where they share a domain. On a domain of
+// its own no script needs the token, so it is kept from scripts.
 func (s *Server) tokenCookie(r *http.Request, token string, maxAge int) *http.Cookie {
 	secure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 	c := &http.Cookie{
@@ -221,6 +230,7 @@ func (s *Server) tokenCookie(r *http.Request, token string, maxAge int) *http.Co
 		MaxAge:   maxAge,
 		Secure:   secure,
 		SameSite: http.SameSiteLaxMode,
+		HttpOnly: secure && s.CookieDomain == "",
 	}
 	if s.CookieDomain != "" {
 		host := r.Host
@@ -255,6 +265,7 @@ func (s *Server) gameInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"assets":     s.Rooms.Assets(),
 		"assetBase":  s.AssetBase,
+		"forumBase":  s.ForumBase,
 		"minPlayers": dixit.MinPlayers,
 		"maxPlayers": dixit.MaxPlayers,
 	})
@@ -346,8 +357,18 @@ func (s *Server) roomAction(w http.ResponseWriter, r *http.Request, user string)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+const (
+	// Browsers hide protocol pings from scripts, so each beat also sends a small
+	// message; the client reconnects when the beats stop.
+	beatEvery  = 10 * time.Second
+	beatWait   = 10 * time.Second
+	writeWait  = 10 * time.Second
+	beatNotice = `{"type":"beat"}`
+)
+
 func (s *Server) roomSocket(w http.ResponseWriter, r *http.Request, user string) {
-	sub, err := s.Rooms.Subscribe(user, r.PathValue("code"))
+	code := r.PathValue("code")
+	sub, err := s.Rooms.Subscribe(user, code)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -355,34 +376,67 @@ func (s *Server) roomSocket(w http.ResponseWriter, r *http.Request, user string)
 	defer s.Rooms.Unsubscribe(sub)
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: s.OriginPatterns})
 	if err != nil {
+		s.Logf("ws: room %s user %q: handshake: %v", code, user, err)
 		return
 	}
 	defer conn.CloseNow()
 
-	ctx := conn.CloseRead(r.Context())
-	ping := time.NewTicker(25 * time.Second)
-	defer ping.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ping.C:
-			pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	start := time.Now()
+	s.Logf("ws: room %s user %q connected from %s", code, user, clientKey(r))
+	reason := s.pump(r.Context(), conn, sub.C)
+	s.Logf("ws: room %s user %q disconnected after %s: %s", code, user, time.Since(start).Round(time.Second), reason)
+}
+
+// pump forwards room messages until the connection ends and says why it did.
+func (s *Server) pump(parent context.Context, conn *websocket.Conn, messages <-chan []byte) string {
+	ctx := conn.CloseRead(parent)
+	write := func(msg []byte) error {
+		wctx, cancel := context.WithTimeout(ctx, writeWait)
+		defer cancel()
+		return conn.Write(wctx, websocket.MessageText, msg)
+	}
+	// Pings wait for their answer, so they run beside the writes: a player on a
+	// slow link still gets every move at once.
+	lost := make(chan struct{})
+	go func() {
+		tick := time.NewTicker(beatEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+			pctx, cancel := context.WithTimeout(ctx, beatWait)
 			err := conn.Ping(pctx)
 			cancel()
 			if err != nil {
+				if ctx.Err() == nil {
+					close(lost)
+				}
 				return
 			}
-		case msg, ok := <-sub.C:
+		}
+	}()
+	beat := time.NewTicker(beatEvery)
+	defer beat.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return "closed by the client or network"
+		case <-lost:
+			return "no answer to heartbeat"
+		case <-beat.C:
+			if err := write([]byte(beatNotice)); err != nil {
+				return "write failed: " + err.Error()
+			}
+		case msg, ok := <-messages:
 			if !ok {
 				conn.Close(websocket.StatusNormalClosure, "")
-				return
+				return "room closed"
 			}
-			wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			err := conn.Write(wctx, websocket.MessageText, msg)
-			cancel()
-			if err != nil {
-				return
+			if err := write(msg); err != nil {
+				return "write failed: " + err.Error()
 			}
 		}
 	}

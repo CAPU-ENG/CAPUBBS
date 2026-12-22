@@ -85,6 +85,14 @@ type loginRow struct {
 	Token string          `json:"token"`
 }
 
+type identityRow struct {
+	Username *string `json:"username"`
+}
+
+type profileRow struct {
+	Icon string `json:"icon"`
+}
+
 func (f *Forum) post(ctx context.Context, params url.Values, userAgent, token string) (*apiEnvelope, error) {
 	if !f.Configured() {
 		return nil, ErrNoEndpoint
@@ -120,20 +128,19 @@ func (f *Forum) post(ctx context.Context, params url.Values, userAgent, token st
 	return &env, nil
 }
 
-// firstRow pulls the single row the legacy API wraps in data.
-func firstRow(data json.RawMessage) (loginRow, bool) {
-	var rows []loginRow
+// firstRow reads the single row the legacy API returns, bare or in a list.
+func firstRow[T any](data json.RawMessage) (T, bool) {
+	var rows []T
 	if err := json.Unmarshal(data, &rows); err == nil {
 		if len(rows) == 0 {
-			return loginRow{}, false
+			var none T
+			return none, false
 		}
 		return rows[0], true
 	}
-	var row loginRow
-	if err := json.Unmarshal(data, &row); err != nil {
-		return loginRow{}, false
-	}
-	return row, true
+	var row T
+	err := json.Unmarshal(data, &row)
+	return row, err == nil
 }
 
 // Login exchanges a username and an MD5 password hash for a forum token.
@@ -159,7 +166,7 @@ func (f *Forum) Login(ctx context.Context, rateKey, username, passwordHash, user
 		}
 		return "", &LoginFailed{Msg: msg}
 	}
-	row, ok := firstRow(env.Data)
+	row, ok := firstRow[loginRow](env.Data)
 	if !ok {
 		return "", &LoginFailed{Msg: "账号服务暂时不可用"}
 	}
@@ -183,9 +190,43 @@ func (f *Forum) Logout(ctx context.Context, token, userAgent string) error {
 	return err
 }
 
-// Forget drops a cached token so a sign-out takes effect immediately.
-func (a *Authenticator) Forget(token string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	delete(a.cache, token)
+// envelope codes the forum uses for a missing or expired session.
+func notLoggedIn(code int) bool { return code == 1000 || code == 1001 }
+
+// Identity asks the forum whom a token belongs to.
+func (f *Forum) Identity(ctx context.Context, token string) (string, error) {
+	env, err := f.post(ctx, url.Values{"ask": {"getuser"}}, "", token)
+	if err != nil {
+		return "", err
+	}
+	if notLoggedIn(env.Code) {
+		return "", ErrNotLoggedIn
+	}
+	if env.Code != 0 {
+		return "", fmt.Errorf("getuser: code %d %s", env.Code, env.Message)
+	}
+	row, ok := firstRow[identityRow](env.Data)
+	if !ok || row.Username == nil {
+		return "", errors.New("getuser: 返回数据缺少用户名")
+	}
+	if *row.Username == "" {
+		return "", ErrNotLoggedIn
+	}
+	return *row.Username, nil
+}
+
+// Icon returns the stored avatar value of a user, "" when there is none.
+func (f *Forum) Icon(ctx context.Context, username string) (string, error) {
+	env, err := f.post(ctx, url.Values{"ask": {"user_profile"}, "username": {username}}, "", "")
+	if err != nil {
+		return "", err
+	}
+	if env.Code != 0 {
+		return "", fmt.Errorf("user_profile: code %d %s", env.Code, env.Message)
+	}
+	row, ok := firstRow[profileRow](env.Data)
+	if !ok {
+		return "", errors.New("user_profile: 无法识别的数据")
+	}
+	return row.Icon, nil
 }

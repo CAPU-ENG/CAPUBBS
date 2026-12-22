@@ -2,19 +2,22 @@ package auth
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"regexp"
 	"strings"
 	"sync"
 	"time"
 )
 
+// IconSource supplies a user's stored avatar value.
+type IconSource interface {
+	Icon(ctx context.Context, username string) (string, error)
+}
+
 // Avatars resolves forum avatars. The stored value is whatever the forum put
 // in userinfo.icon: a path, a legacy numeric id, or empty.
 type Avatars struct {
-	db  *sql.DB
-	ttl time.Duration
+	source IconSource
+	ttl    time.Duration
 
 	mu    sync.Mutex
 	cache map[string]avatarEntry
@@ -27,8 +30,8 @@ type avatarEntry struct {
 
 var legacyIconID = regexp.MustCompile(`^u?\d+$`)
 
-func NewAvatars(db *sql.DB) *Avatars {
-	return &Avatars{db: db, ttl: 5 * time.Minute, cache: map[string]avatarEntry{}}
+func NewAvatars(source IconSource) *Avatars {
+	return &Avatars{source: source, ttl: 10 * time.Minute, cache: map[string]avatarEntry{}}
 }
 
 // URL returns a site-relative avatar path, or "" when the user has none.
@@ -38,20 +41,18 @@ func (a *Avatars) URL(ctx context.Context, username string) string {
 	}
 	now := time.Now()
 	a.mu.Lock()
-	if e, ok := a.cache[username]; ok && now.Before(e.expires) {
-		a.mu.Unlock()
-		return e.url
-	}
+	known, ok := a.cache[username]
 	a.mu.Unlock()
-
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	var icon sql.NullString
-	err := a.db.QueryRowContext(ctx, "SELECT icon FROM userinfo WHERE username = ? LIMIT 1", username).Scan(&icon)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return ""
+	if ok && now.Before(known.expires) {
+		return known.url
 	}
-	url := normalizeAvatar(icon.String)
+
+	icon, err := a.source.Icon(ctx, username)
+	if err != nil {
+		// The last known avatar is better than none.
+		return known.url
+	}
+	url := normalizeAvatar(icon)
 
 	a.mu.Lock()
 	if len(a.cache) > 5000 {

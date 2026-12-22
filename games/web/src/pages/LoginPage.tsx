@@ -83,7 +83,7 @@ export default function LoginPage({ onSignedIn }: { onSignedIn: () => void }) {
           {busy ? '登录中' : '登录'}
         </button>
         <p className="login-hint">
-          没有账号？前往<a className="login-link" href={`${info?.assetBase ?? ''}${REGISTER_PATH}`}>注册</a>
+          没有账号？前往<a className="login-link" href={`${info?.forumBase ?? ''}${REGISTER_PATH}`}>注册</a>
         </p>
       </form>
     </main>

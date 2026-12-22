@@ -3,6 +3,12 @@ import { api, ApiError, roomSocketUrl, type RoomView } from './api';
 
 export type GoneReason = 'dissolved' | 'left' | 'idle' | 'hostIdle' | 'empty' | 'missing';
 
+/** The server speaks at least every 10 s; longer silence means the link is dead. */
+const SILENCE_LIMIT = 25_000;
+const OPEN_LIMIT = 10_000;
+/** After this long in the background the connection is replaced on return. */
+const AWAY_LIMIT = 10_000;
+
 interface RoomState {
   view: RoomView | null;
   error: string;
@@ -28,34 +34,62 @@ export function useRoom(code: string) {
     let socket: WebSocket | null = null;
     let retry = 0;
     let retryTimer = 0;
+    let watchdog = 0;
     let disposed = false;
+    let trying = false;
+    let joined = false;
 
-    const load = async (): Promise<boolean> => {
+    const load = async () => {
       try {
         accept(await api.room(code));
-        return true;
+        joined = true;
+        return;
       } catch (err) {
-        if (!(err instanceof ApiError)) throw err;
-        if (err.status === 404) {
-          markGone('missing');
-          return false;
-        }
-        if (err.status !== 403) throw err;
+        // A member who lost the seat while away must not silently rejoin.
+        if (!(err instanceof ApiError) || err.status !== 403 || joined) throw err;
       }
       // Not a member yet: invite links join directly.
       await api.action(code, 'join');
+      joined = true;
       accept(await api.room(code));
-      return true;
+    };
+
+    // A dead link never reports itself on some networks, so the old socket is
+    // detached instead of waiting for its close event.
+    const drop = () => {
+      window.clearTimeout(watchdog);
+      window.clearTimeout(retryTimer);
+      if (socket) {
+        socket.onopen = socket.onmessage = socket.onclose = null;
+        socket.close();
+        socket = null;
+      }
+    };
+
+    const lost = () => {
+      drop();
+      if (disposed || goneRef.current) return;
+      setState((s) => (s.connected ? { ...s, connected: false } : s));
+      retryTimer = window.setTimeout(() => void start(), Math.min(8000, 500 * 2 ** retry));
+      retry += 1;
+    };
+
+    const alive = () => {
+      window.clearTimeout(watchdog);
+      watchdog = window.setTimeout(lost, SILENCE_LIMIT);
     };
 
     const connect = () => {
-      if (disposed || goneRef.current) return;
-      socket = new WebSocket(roomSocketUrl(code));
-      socket.onopen = () => {
+      const ws = new WebSocket(roomSocketUrl(code));
+      socket = ws;
+      watchdog = window.setTimeout(lost, OPEN_LIMIT);
+      ws.onopen = () => {
         retry = 0;
+        alive();
         setState((s) => ({ ...s, connected: true }));
       };
-      socket.onmessage = (event) => {
+      ws.onmessage = (event) => {
+        alive();
         try {
           const msg = JSON.parse(event.data as string);
           if (msg.type === 'state') accept(msg.room as RoomView);
@@ -64,44 +98,57 @@ export function useRoom(code: string) {
           /* ignore malformed frames */
         }
       };
-      socket.onclose = () => {
-        setState((s) => ({ ...s, connected: false }));
-        if (disposed || goneRef.current) return;
-        const delay = Math.min(10000, 1000 * 2 ** retry);
-        retry += 1;
-        retryTimer = window.setTimeout(async () => {
-          try {
-            accept(await api.room(code));
-          } catch (err) {
-            if (err instanceof ApiError && (err.status === 404 || err.status === 403)) {
-              markGone(err.status === 404 ? 'missing' : 'left');
-              return;
-            }
-          }
-          connect();
-        }, delay);
-      };
+      ws.onclose = lost;
+    };
+
+    const start = async () => {
+      if (disposed || goneRef.current || trying) return;
+      trying = true;
+      window.clearTimeout(retryTimer);
+      try {
+        await load();
+      } catch (err) {
+        trying = false;
+        if (disposed) return;
+        const status = err instanceof ApiError ? err.status : 0;
+        if (status === 404) markGone('missing');
+        else if (status === 403 && joined) markGone('left');
+        else if (status > 0 && status < 500) {
+          setState((s) => ({ ...s, error: err instanceof Error ? err.message : '加载失败' }));
+        } else lost();
+        return;
+      }
+      trying = false;
+      if (!disposed && !goneRef.current) connect();
+    };
+
+    // Back on screen or back online: the old connection may be dead without
+    // knowing it, and a fresh one is cheap.
+    const refresh = () => {
+      if (disposed || goneRef.current || trying) return;
+      drop();
+      retry = 0;
+      void start();
+    };
+    let hiddenAt = 0;
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        hiddenAt = Date.now();
+      } else if (socket?.readyState !== WebSocket.OPEN || Date.now() - hiddenAt > AWAY_LIMIT) {
+        refresh();
+      }
     };
 
     goneRef.current = false;
-    load()
-      .then((ok) => ok && connect())
-      .catch((err) => setState((s) => ({ ...s, error: err instanceof Error ? err.message : '加载失败' })));
-
-    const onVisible = () => {
-      if (document.visibilityState === 'visible' && socket?.readyState === WebSocket.CLOSED && !goneRef.current) {
-        window.clearTimeout(retryTimer);
-        retry = 0;
-        connect();
-      }
-    };
-    document.addEventListener('visibilitychange', onVisible);
+    void start();
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('online', refresh);
 
     return () => {
       disposed = true;
-      window.clearTimeout(retryTimer);
-      document.removeEventListener('visibilitychange', onVisible);
-      socket?.close();
+      drop();
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('online', refresh);
     };
   }, [code, accept, markGone]);
 
