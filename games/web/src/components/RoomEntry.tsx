@@ -80,7 +80,8 @@ function JoinDialog({ game, onClose }: { game: GameId; onClose: () => void }) {
             <span key={i} className={`code-cell${i === code.length ? ' next' : ''}`}>{code[i]}</span>
           ))}
         </div>
-        <div className="keypad">
+        {/* Focus stays on the dialog, so clicks and a real keyboard can be mixed. */}
+        <div className="keypad" onMouseDown={(e) => e.preventDefault()}>
           {DIGITS.map((digit) => (
             <button key={digit} type="button" className="key" onClick={() => press(digit)}>{digit}</button>
           ))}
