@@ -198,6 +198,8 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
           busy={busy}
           onInvite={() => void copyInvite()}
           onPick={pickSeat}
+          onLeave={leave}
+          onDissolve={dissolve}
         />
       )}
       {view.status === 'playing' && view.match && (
@@ -205,8 +207,9 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
       )}
       {view.status === 'finished' && view.match && <RoomFinished view={view} match={view.match} run={run} busy={busy} />}
 
-      {/* Seated players leave from their avatar menu; others need a way out too. */}
-      {(view.status === 'finished' || !seated) && (
+      {/* The lobby has its own exit buttons and seated players use their avatar
+          menu; the results screen and match spectators need a way out too. */}
+      {(view.status === 'finished' || (view.status === 'playing' && !seated)) && (
         <footer className="room-footer">
           <button className="btn" onClick={leave}>退出房间</button>
           {isHost && <button className="btn danger-outline" onClick={dissolve}>解散房间</button>}

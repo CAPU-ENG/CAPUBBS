@@ -10,9 +10,11 @@ interface Props {
   busy: boolean;
   onInvite: () => void;
   onPick: (slot: SlotView) => void;
+  onLeave: () => void;
+  onDissolve: () => void;
 }
 
-export default function RoomLobby({ view, run, busy, onInvite, onPick }: Props) {
+export default function RoomLobby({ view, run, busy, onInvite, onPick, onLeave, onDissolve }: Props) {
   const isHost = view.host === view.you.username;
   const seated = view.slots.filter((s) => s.username);
   const spectators = view.members.filter((m) => m.role === 'spectator');
@@ -30,11 +32,17 @@ export default function RoomLobby({ view, run, busy, onInvite, onPick }: Props) 
             <SeatSpot key={slot.slot} slot={slot} match={null} canSit={canSit} onSit={(n) => void run('sit', { slot: n })} onPick={onPick} />
           ))}
         </div>
-        <div className="table-area lobby-table">
-          <p className="room-code-label">房间码</p>
-          <p className="room-code">{view.code}</p>
-          <p className="seat-count">{seated.length}/{view.maxPlayers} 人</p>
-          <button className="btn copy-link" onClick={onInvite}>复制房间链接</button>
+        <div className="lobby-center">
+          <div className="table-area lobby-table">
+            <p className="room-code-label">房间码</p>
+            <p className="room-code">{view.code}</p>
+            <p className="seat-count">{seated.length}/{view.maxPlayers} 人</p>
+            <button className="btn copy-link" onClick={onInvite}>复制房间链接</button>
+          </div>
+          <div className="lobby-exit">
+            <button className="btn" onClick={onLeave}>退出房间</button>
+            {isHost && <button className="btn danger-outline" onClick={onDissolve}>解散房间</button>}
+          </div>
         </div>
         <div className="seat-column">
           {view.slots.slice(5, 10).map((slot) => (

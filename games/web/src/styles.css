@@ -739,12 +739,27 @@ button.seat-circle:active { background: var(--brand-soft); }
 }
 @keyframes dealt { from { transform: translateY(-14px) scale(0.9); opacity: 0; } }
 
-.lobby-board .table-area {
+.lobby-center {
+  position: relative;
   align-self: center;
   /* Centre on the avatar circles, not on the seat boxes: each seat carries
      an ID line and a note line below its circle (3px + 1rem + 3px + 0.875rem),
      which would otherwise pull the card down by half that height. */
   margin-bottom: calc(6px + 1rem + 0.875rem);
+}
+/* Hangs below the card without taking part in its centring. */
+.lobby-exit {
+  position: absolute;
+  top: calc(100% + 10px);
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.lobby-exit .btn { min-height: 36px; padding: 0 12px; font-size: 0.8125rem; font-weight: 500; white-space: nowrap; }
+.lobby-board .table-area {
   justify-content: center;
   gap: 4px;
   min-height: 150px;
