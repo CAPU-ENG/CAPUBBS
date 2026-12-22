@@ -19,6 +19,23 @@ type memStore map[string][]byte
 func (s memStore) SaveRoom(_, code string, b []byte) { s[code] = b }
 func (s memStore) DeleteRoom(code string)            { delete(s, code) }
 
+type testStore struct {
+	memStore
+	matches chan savedMatch
+}
+
+type savedMatch struct {
+	game, room     string
+	started, drawn time.Time
+	players        []store.MatchPlayer
+	record         []byte
+}
+
+func (s testStore) SaveMatch(_ context.Context, game, room string, started, drawn time.Time, players []store.MatchPlayer, record []byte) error {
+	s.matches <- savedMatch{game, room, started, drawn, players, record}
+	return nil
+}
+
 type noAvatars struct{}
 
 func (noAvatars) URL(context.Context, string) string { return "" }
@@ -28,7 +45,7 @@ type clock struct{ t time.Time }
 func setup(t *testing.T, n int) (*Manager, memStore, *clock, string) {
 	t.Helper()
 	st, c := memStore{}, &clock{time.Now()}
-	m := NewManager(platform.NewRegistry(), noAvatars{}, st, t.Logf)
+	m := NewManager(platform.NewRegistry(), noAvatars{}, testStore{st, make(chan savedMatch, 4)}, t.Logf)
 	m.now = func() time.Time { return c.t }
 	code, err := m.Create("u0")
 	must(t, err)
@@ -152,6 +169,44 @@ func TestSummaryIsForTheHost(t *testing.T) {
 	}
 }
 
+func TestDrawIsRecorded(t *testing.T) {
+	m, _, c, code := setup(t, 3)
+	created := c.t
+	c.t = c.t.Add(time.Minute)
+	for i := range 3 {
+		must(t, m.Wish(name(i), code, "wish-"+name(i)))
+	}
+	saved := m.persist.(testStore).matches
+	if len(saved) != 0 {
+		t.Fatal("recorded before the draw")
+	}
+	must(t, m.Draw("u0", code))
+	var got savedMatch
+	select {
+	case got = <-saved:
+	case <-time.After(5 * time.Second):
+		t.Fatal("draw not recorded")
+	}
+	if got.game != GameID || got.room != code || !got.started.Equal(created) || !got.drawn.Equal(c.t) || len(got.players) != 3 {
+		t.Fatalf("%+v", got)
+	}
+	var rec struct {
+		Host  string
+		Deals []dealRecord
+	}
+	must(t, json.Unmarshal(got.record, &rec))
+	if rec.Host != "u0" || len(rec.Deals) != 3 {
+		t.Fatalf("%+v", rec)
+	}
+	for _, d := range rec.Deals {
+		v, err := m.View(d.Angel, code)
+		must(t, err)
+		if v.King.Username != d.King || v.King.Wish != d.Wish {
+			t.Fatalf("recorded %+v, %s sees %+v", d, d.Angel, v.King)
+		}
+	}
+}
+
 func TestLeavingAndRemoving(t *testing.T) {
 	m, st, _, code := setup(t, 4)
 	refuse(t, m.Remove("u1", code, "u2"), "removal by a guest")
@@ -225,7 +280,7 @@ func TestRestore(t *testing.T) {
 	m, st, c, code := drawn(t, 4)
 	must(t, m.Leave("u3", code))
 	before, _ := m.View("u1", code)
-	m2 := NewManager(platform.NewRegistry(), noAvatars{}, st, t.Logf)
+	m2 := NewManager(platform.NewRegistry(), noAvatars{}, m.persist, t.Logf)
 	m2.now = m.now
 	m2.Restore([]store.RoomRow{{Code: code, Game: GameID, State: st[code]}})
 	after, err := m2.View("u1", code)

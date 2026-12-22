@@ -49,6 +49,7 @@ type AvatarResolver interface {
 type Persister interface {
 	SaveRoom(game, code string, state []byte)
 	DeleteRoom(code string)
+	SaveMatch(ctx context.Context, game, room string, startedAt, finishedAt time.Time, players []store.MatchPlayer, record []byte) error
 }
 
 type player struct {
@@ -67,6 +68,7 @@ type room struct {
 	Host      string    `json:"host"`
 	Players   []player  `json:"players"`
 	Drawn     bool      `json:"drawn"`
+	CreatedAt time.Time `json:"createdAt"`
 	ExpiresAt time.Time `json:"expiresAt"`
 
 	subs map[*Sub]struct{}
@@ -113,11 +115,13 @@ func (m *Manager) Create(user string) (string, error) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	now := m.now()
 	r := &room{
 		Code:      code,
 		Host:      user,
 		Players:   []player{{Username: user, Avatar: avatar}},
-		ExpiresAt: m.now().Add(IdleLimit),
+		CreatedAt: now,
+		ExpiresAt: now.Add(IdleLimit),
 		subs:      map[*Sub]struct{}{},
 	}
 	m.rooms[code] = r
@@ -315,7 +319,46 @@ func (m *Manager) Draw(user, code string) error {
 	r.Drawn = true
 	r.ExpiresAt = m.now().Add(OpenAfterDraw)
 	m.changed(r)
+	m.record(r)
 	return nil
+}
+
+// dealRecord is one line of the permanent record: whose wish went to whom.
+type dealRecord struct {
+	King  string `json:"king"`
+	Wish  string `json:"wish"`
+	Angel string `json:"angel"`
+}
+
+// deals lists every wish with its author and receiver, in joining order.
+func (r *room) deals() []dealRecord {
+	out := make([]dealRecord, len(r.Players))
+	for i, p := range r.Players {
+		out[i].King, out[i].Wish = p.Username, p.Wish
+		out[p.King].Angel = p.Username
+	}
+	return out
+}
+
+// record keeps the finished deal for good; the room itself is deleted later.
+// There are no scores, so every player is stored with score and rank 0.
+func (m *Manager) record(r *room) {
+	drawnAt, startedAt, code := m.now(), r.CreatedAt, r.Code
+	if startedAt.IsZero() { // saved before rooms carried their creation time
+		startedAt = drawnAt
+	}
+	players := make([]store.MatchPlayer, len(r.Players))
+	for i, p := range r.Players {
+		players[i].Username = p.Username
+	}
+	record, _ := json.Marshal(map[string]any{"host": r.Host, "deals": r.deals()})
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := m.persist.SaveMatch(ctx, GameID, code, startedAt, drawnAt, players, record); err != nil {
+			m.logf("save match %s: %v", code, err)
+		}
+	}()
 }
 
 // deal returns a random permutation of n >= 2 with no element in its own
@@ -347,13 +390,9 @@ func (m *Manager) WriteCSV(user, code string, w io.Writer) error {
 		m.mu.Unlock()
 		return err
 	}
-	angels := make([]string, len(r.Players))
-	for _, p := range r.Players {
-		angels[p.King] = p.Username
-	}
 	rows := [][]string{{"国王", "愿望", "天使"}}
-	for i, p := range r.Players {
-		rows = append(rows, []string{cell(p.Username), cell(p.Wish), cell(angels[i])})
+	for _, d := range r.deals() {
+		rows = append(rows, []string{cell(d.King), cell(d.Wish), cell(d.Angel)})
 	}
 	m.mu.Unlock()
 
