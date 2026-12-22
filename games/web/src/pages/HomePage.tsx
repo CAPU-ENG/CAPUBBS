@@ -1,11 +1,12 @@
+import angelBanner from '../assets/angel-banner.webp';
 import { navigate, roomPath } from '../router';
 import TopBar from '../components/TopBar';
 import { useSession } from '../session';
 import { useGameInfo } from '../useGameInfo';
 
 const games = [
-  { id: 'dixit', name: '只言片语', path: '/games/dixit', players: '3–10 人', logo: 'logo', art: 'banner' },
-  { id: 'angel', name: '国王与天使', path: '/games/angel', players: '3–20 人', logo: '', art: '' },
+  { id: 'dixit', name: '只言片语', path: '/games/dixit', players: '3–10 人', logo: 'logo', art: '' },
+  { id: 'angel', name: '国王与天使', path: '/games/angel', players: '3–20 人', logo: '', art: angelBanner },
 ];
 
 export default function HomePage() {
@@ -23,10 +24,10 @@ export default function HomePage() {
       )}
       <section className="banner-row">
         {games.map((game) => {
-          const art = asset(game.art);
+          const art = game.art || asset('banner');
           const logo = asset(game.logo);
           return (
-            <button className={`banner banner-${game.id}`} key={game.id} onClick={() => navigate(game.path)}>
+            <button className="banner" key={game.id} onClick={() => navigate(game.path)}>
               {art && <img className="banner-art" src={art} alt="" draggable={false} />}
               <span className="banner-text">
                 {logo ? <img className="banner-logo" src={logo} alt={game.name} /> : <span className="banner-name">{game.name}</span>}

@@ -919,7 +919,6 @@ button.seat-circle:active { background: var(--brand-soft); }
   aspect-ratio: 2 / 1;
   cursor: default;
 }
-.banner-angel { background: linear-gradient(135deg, #7a4a12 0%, #c08a1e 45%, #5d7fa8 100%); }
 .banner-art {
   position: absolute;
   inset: 0;
