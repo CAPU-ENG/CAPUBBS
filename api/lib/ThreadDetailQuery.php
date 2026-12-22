@@ -324,10 +324,10 @@ function thread_detail_query_view_limit_reached($con, $username, $ip) {
 }
 
 function thread_detail_query_view_limit_report() {
-    $message = '今日浏览主题数已达上限，请明天再来。';
+    $message = "今日浏览主题数已达上限，请明天再来。\n请勿使用脚本或 AI 工具批量抓取论坛内容，如有数据获取需求，请联系论坛管理员";
     $email = defined('ADMIN_EMAIL') ? trim(ADMIN_EMAIL) : '';
     if ($email !== '') {
-        $message .= '如果需要批量获取论坛数据，请联系论坛管理员：' . $email;
+        $message .= '：' . $email;
     }
     return jiekoufunc_report('4', $message);
 }
