@@ -21,7 +21,7 @@ export default function CardPeek({ card, caption, overHand, clue }: Props) {
           className="peek-clue"
           style={{ left: clue.rect.left, top: clue.rect.top, width: clue.rect.width, minHeight: clue.rect.height }}
         >
-          「{clue.text}」
+          {`「${clue.text}」`}
         </p>
       )}
       <img className="peek-img" src={card.src} alt="" draggable={false} />

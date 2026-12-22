@@ -713,7 +713,9 @@ button.seat-circle:active { background: var(--brand-soft); }
   transition: background 150ms;
 }
 .table-area.drop { background: var(--brand-soft); }
-.clue-plate { text-align: center; padding: 0 6px; }
+/* Full table width, not shrunk to the text: the enlarged-card overlay copies
+   this box, and a box exactly as wide as its text can wrap differently. */
+.clue-plate { align-self: stretch; text-align: center; padding: 0 6px; }
 .clue-teller { font-size: 0.6875rem; color: var(--text-muted); }
 .clue-words { font-size: 1rem; font-weight: 700; line-height: 1.35; word-break: break-word; color: var(--text-strong); }
 .clue-plate.empty .clue-words { color: var(--text-muted); font-weight: 400; }
@@ -893,8 +895,6 @@ button.seat-circle:active { background: var(--brand-soft); }
 .peek-clue {
   position: fixed;
   margin: 0;
-  display: grid;
-  place-items: center;
   text-align: center;
   color: #fff;
   font-size: 1rem;
