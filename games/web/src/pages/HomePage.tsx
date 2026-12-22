@@ -4,9 +4,10 @@ import TopBar from '../components/TopBar';
 import { useSession } from '../session';
 import { useGameInfo } from '../useGameInfo';
 
+// artY places the picture behind the title: a larger value moves it up.
 const games = [
-  { id: 'dixit', name: '只言片语', path: '/games/dixit', players: '3–10 人', logo: 'logo', art: '' },
-  { id: 'angel', name: '国王与天使', path: '/games/angel', players: '3–20 人', logo: '', art: angelBanner },
+  { id: 'dixit', name: '只言片语', path: '/games/dixit', players: '3–10 人', art: '', artY: '80%' },
+  { id: 'angel', name: '国王与天使', path: '/games/angel', players: '3–20 人', art: angelBanner, artY: '50%' },
 ];
 
 export default function HomePage() {
@@ -25,13 +26,12 @@ export default function HomePage() {
       <section className="banner-list">
         {games.map((game) => {
           const art = game.art || asset('banner');
-          const logo = asset(game.logo);
           return (
             <button className="banner" key={game.id} onClick={() => navigate(game.path)}>
-              {art && <img className="banner-art" src={art} alt="" draggable={false} />}
+              {art && <img className="banner-art" src={art} alt="" draggable={false} style={{ objectPosition: `center ${game.artY}` }} />}
               <span className="banner-text">
-                {logo ? <img className="banner-logo" src={logo} alt={game.name} /> : <span className="banner-name">{game.name}</span>}
-                <span className="banner-meta">{game.logo ? `${game.name} · ${game.players}` : game.players}</span>
+                <span className="banner-name">{game.name}</span>
+                <span className="banner-meta">{game.players}</span>
               </span>
             </button>
           );
