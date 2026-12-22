@@ -1,29 +1,13 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, type Me } from '../api';
-import { navigate, roomPath } from '../router';
+import { useEffect, useRef, useState } from 'react';
+import type { Me } from '../api';
+import RoomEntry from '../components/RoomEntry';
+import { RuleSections } from '../components/RulesSheet';
 import TopBar from '../components/TopBar';
 import { DIXIT_RULES } from '../rules';
 import { useGameInfo } from '../useGameInfo';
 
 export default function DixitLobbyPage({ me }: { me: Me }) {
   const { asset } = useGameInfo();
-  const [joining, setJoining] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-
-  const create = async () => {
-    setBusy(true);
-    setError('');
-    try {
-      const room = await api.createRoom();
-      navigate(roomPath(room.code));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '创建失败');
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const banner = asset('banner');
   const heroRef = useRef<HTMLElement | null>(null);
   const [scroll, setScroll] = useState({ offset: 0, solid: false, progress: 0 });
@@ -69,75 +53,12 @@ export default function DixitLobbyPage({ me }: { me: Me }) {
         <span className="hero-banner-fade" aria-hidden="true" />
       </section>
 
-      <section className="lobby-panel">
-        {me.room ? (
-          <button className="btn primary wide" onClick={() => navigate(roomPath(me.room!.code))}>
-            返回房间 {me.room.code}
-          </button>
-        ) : (
-          <div className="button-row">
-            <button className="btn primary" disabled={busy} onClick={() => void create()}>创建房间</button>
-            <button className="btn" onClick={() => setJoining(true)}>加入房间</button>
-          </div>
-        )}
-        {error && <p className="error-text">{error}</p>}
-      </section>
+      <RoomEntry game="dixit" me={me} />
 
       <section className="panel">
         <h2 className="panel-title">游戏规则</h2>
-        {DIXIT_RULES.map((section) => (
-          <section className="rule-block" key={section.title}>
-            <h3 className="rule-title">{section.title}</h3>
-            <ul className="rule-list">
-              {section.items.map((item) => (
-                <li key={item}>{item}</li>
-              ))}
-            </ul>
-          </section>
-        ))}
+        <RuleSections sections={DIXIT_RULES} />
       </section>
-
-      {joining && <JoinDialog onClose={() => setJoining(false)} />}
     </main>
-  );
-}
-
-function JoinDialog({ onClose }: { onClose: () => void }) {
-  const [code, setCode] = useState('');
-  const [error, setError] = useState('');
-
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (!/^\d{4}$/.test(code)) {
-      setError('房间码为 4 位数字');
-      return;
-    }
-    navigate(roomPath(code));
-  };
-
-  return (
-    <div className="overlay" role="presentation" onClick={onClose}>
-      <form className="dialog" role="dialog" aria-modal="true" aria-label="加入房间" onClick={(e) => e.stopPropagation()} onSubmit={submit}>
-        <p className="dialog-message">输入房间码</p>
-        <input
-          className="input code-input"
-          value={code}
-          maxLength={4}
-          autoFocus
-          inputMode="numeric"
-          autoComplete="off"
-          spellCheck={false}
-          onChange={(e) => {
-            setCode(e.target.value.replace(/\D/g, ''));
-            setError('');
-          }}
-        />
-        {error && <p className="error-text">{error}</p>}
-        <div className="dialog-actions">
-          <button className="btn" type="button" onClick={onClose}>取消</button>
-          <button className="btn primary" type="submit" disabled={code.length !== 4}>加入</button>
-        </div>
-      </form>
-    </div>
   );
 }

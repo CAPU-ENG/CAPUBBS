@@ -3,7 +3,6 @@ package rooms
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	mrand "math/rand/v2"
 	"net/http"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	"capubbs/games/internal/dixit"
+	"capubbs/games/internal/platform"
 	"capubbs/games/internal/store"
 )
 
@@ -216,7 +216,7 @@ func (r *Room) leave(user string) error {
 			r.Game.SetLeft(seat, true)
 		}
 	}
-	r.mgr.release(user, r.Code)
+	r.mgr.reg.Release(user, r.Code)
 	r.closeSubs(user, "left")
 	// Bots never hold a room open on their own.
 	if r.humanCount() == 0 {
@@ -479,45 +479,25 @@ func (r *Room) dissolve(reason string) {
 	r.dissolved = true
 	r.stopTimer()
 	for s := range r.subs {
-		send(s, goneMessage(reason))
+		platform.Send(s.C, platform.GoneMessage(reason))
 		close(s.C)
 	}
 	r.subs = map[*Sub]struct{}{}
 	r.mgr.mu.Lock()
 	delete(r.mgr.rooms, r.Code)
-	for _, m := range r.Members {
-		if r.mgr.userRoom[m.Username] == r.Code {
-			delete(r.mgr.userRoom, m.Username)
-		}
-	}
 	r.mgr.mu.Unlock()
 	r.mgr.persist.DeleteRoom(r.Code)
+	r.mgr.reg.Close(r.Code)
 }
 
 func (r *Room) closeSubs(user, reason string) {
 	for s := range r.subs {
 		if s.user == user {
-			send(s, goneMessage(reason))
+			platform.Send(s.C, platform.GoneMessage(reason))
 			close(s.C)
 			delete(r.subs, s)
 		}
 	}
-}
-
-func send(s *Sub, msg []byte) {
-	select {
-	case <-s.C:
-	default:
-	}
-	select {
-	case s.C <- msg:
-	default:
-	}
-}
-
-func goneMessage(reason string) []byte {
-	b, _ := json.Marshal(map[string]string{"type": "gone", "reason": reason})
-	return b
 }
 
 func (r *Room) online(user string) bool {
@@ -537,10 +517,10 @@ func (r *Room) broadcast() {
 	for s := range r.subs {
 		msg, ok := views[s.user]
 		if !ok {
-			msg, _ = json.Marshal(map[string]any{"type": "state", "room": r.view(s.user)})
+			msg = platform.StateMessage(r.view(s.user))
 			views[s.user] = msg
 		}
-		send(s, msg)
+		platform.Send(s.C, msg)
 	}
 }
 
@@ -576,7 +556,7 @@ func (r *Room) save() {
 		r.mgr.logf("snapshot %s: %v", r.Code, err)
 		return
 	}
-	r.mgr.persist.SaveRoom(r.Code, b)
+	r.mgr.persist.SaveRoom(GameID, r.Code, b)
 }
 
 func fromSnapshot(m *Manager, s snapshot) *Room {
@@ -598,11 +578,4 @@ func fromSnapshot(m *Manager, s snapshot) *Room {
 		}
 	}
 	return r
-}
-
-// AsError unwraps a rooms error for HTTP responses.
-func AsError(err error) (*Error, bool) {
-	var e *Error
-	ok := errors.As(err, &e)
-	return e, ok
 }

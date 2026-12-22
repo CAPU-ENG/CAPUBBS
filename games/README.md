@@ -1,6 +1,6 @@
 # 游戏平台（/games）
 
-独立于论坛的游戏平台，目前运行在测试服，入口 `https://chexiecdn.top/games/`。平台自带登录页，账号与论坛同一套（由 chexie.net 确认登录态），不跳转到论坛页面；首个游戏为《只言片语》。
+独立于论坛的游戏平台，目前运行在测试服，入口 `https://chexiecdn.top/games/`。平台自带登录页，账号与论坛同一套（由 chexie.net 确认登录态），不跳转到论坛页面；现有《只言片语》与《国王与天使》两个游戏。
 
 整个平台是一个 Go 服务，同时提供前端页面、JSON 接口和 WebSocket，打包为一个 Docker 容器。Web 服务器只需把 `/games` 整段转发给容器，不参与论坛的新旧分流。
 
@@ -10,7 +10,9 @@ games/
 │   ├── cmd/games/           入口与环境变量配置
 │   └── internal/
 │       ├── dixit/           只言片语规则（纯状态机，含单元测试）
-│       ├── rooms/           房间：成员、房主、计时、暂停、可见性裁剪、推送
+│       ├── angel/           国王与天使：房间、许愿、分配、汇总表
+│       ├── platform/        各游戏共用：房间码与账号占用登记、错误与推送消息
+│       ├── rooms/           只言片语房间：成员、房主、计时、暂停、可见性裁剪、推送
 │       ├── auth/            论坛 token → 用户名、头像、登录转发（全部走论坛接口）
 │       ├── store/           MySQL 持久化（房间快照、对局结果）与建表 SQL
 │       ├── cards/           卡牌清单与本地占位卡
@@ -99,7 +101,24 @@ games/
 - 全站屏蔽长按菜单与文字选中（输入框除外）。
 - 未登录打开房间链接时先显示登录页，登录后直接进入该房间；对局中登录过期同样处理。
 
-## 规则实现
+## 国王与天使
+
+3–20 人的愿望分配器，规则与房间都在 `server/internal/angel`，不使用只言片语的座位、观战和机器人。
+
+- 进入房间后每人写一个愿望（最多 200 字），分配前可以修改；全员许愿且不少于 3 人后由房主分配。
+- 分配为均匀随机的错位排列，不会分到自己的愿望；允许两人互相抽到。
+- 分配后每人只能看到自己得到的愿望及其主人（国王），看不到谁得到了自己的愿望。
+- 愿望可保存为图片，在前端用 canvas 绘制；iPhone 与微信、QQ 内无法直接下载，改为弹出图片长按保存。
+- 房主可下载汇总表 CSV（国王、愿望、天使），界面上不展示内容；以 `= + - @` 开头的单元格前会加 `'`，
+  防止表格软件当作公式执行。
+- 分配前房主可移出玩家，房主退出时转给下一位；10 分钟内无人操作（任何人的操作都算）则解散。
+- 分配后不再接受新玩家，退出的人可凭链接回来；房主身份不转移，因此汇总表不会落到他人手里。
+  10 分钟后自动解散，期间的操作不延长时间，服务重启也不影响。
+- 愿望只存在于房间快照中，房间解散即删除，不写入对局记录，也不进日志。
+
+房间码与“同一账号只能在一个房间”在所有游戏之间共用（`games_rooms` 以房间码为主键）。
+
+## 只言片语规则实现
 
 - 3–10 人；开局随机决定首位说书人，之后按座位轮替，回到首位说书人记为一轮；总回合数 = 轮次 × 人数。
 - 房间设置：轮次（1–5）、手牌数（4–8，默认 6）、听众出两张（默认关）、听众可以提名两张（默认关，
@@ -308,4 +327,9 @@ cd /data/capubbs/stack && sudo docker compose up -d --no-deps games
 | POST | `/games/api/dixit/rooms` | 创建房间，返回 `code` |
 | GET | `/games/api/dixit/rooms/{code}` | 房间视图（按查看者裁剪） |
 | POST | `/games/api/dixit/rooms/{code}/{action}` | `join` `leave` `dissolve` `transfer{to}` `settings{settings}` `start` `story{card,clue}` `submit{cards}` `vote{cards}` `next` `reset` |
+| POST | `/games/api/angel/rooms` | 创建国王与天使房间，返回 `code` |
+| GET | `/games/api/angel/rooms/{code}` | 房间视图（按查看者裁剪） |
+| POST | `/games/api/angel/rooms/{code}/{action}` | `join` `leave` `dissolve` `remove{to}` `wish{wish}` `draw` |
+| GET | `/games/api/angel/rooms/{code}/wishes.csv` | 愿望汇总表，仅房主、分配后可用 |
+| GET | `/games/ws/angel/{code}` | 同下 |
 | GET | `/games/ws/dixit/{code}` | WebSocket，推送 `{"type":"state","room":…}`、`{"type":"beat"}` 与 `{"type":"gone","reason":…}` |

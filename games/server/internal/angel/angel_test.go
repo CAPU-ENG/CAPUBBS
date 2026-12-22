@@ -1,0 +1,244 @@
+package angel
+
+import (
+	"bytes"
+	"context"
+	"encoding/csv"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"capubbs/games/internal/platform"
+	"capubbs/games/internal/store"
+)
+
+type memStore map[string][]byte
+
+func (s memStore) SaveRoom(_, code string, b []byte) { s[code] = b }
+func (s memStore) DeleteRoom(code string)            { delete(s, code) }
+
+type noAvatars struct{}
+
+func (noAvatars) URL(context.Context, string) string { return "" }
+
+type clock struct{ t time.Time }
+
+func setup(t *testing.T, n int) (*Manager, memStore, *clock, string) {
+	t.Helper()
+	st, c := memStore{}, &clock{time.Now()}
+	m := NewManager(platform.NewRegistry(), noAvatars{}, st, t.Logf)
+	m.now = func() time.Time { return c.t }
+	code, err := m.Create("u0")
+	must(t, err)
+	for i := 1; i < n; i++ {
+		must(t, m.Join(name(i), code))
+	}
+	return m, st, c, code
+}
+
+func name(i int) string { return fmt.Sprintf("u%d", i) }
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func refuse(t *testing.T, err error, what string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("allowed: %s", what)
+	}
+}
+
+func drawn(t *testing.T, n int) (*Manager, memStore, *clock, string) {
+	t.Helper()
+	m, st, c, code := setup(t, n)
+	for i := range n {
+		must(t, m.Wish(name(i), code, "wish-"+name(i)+"."))
+	}
+	must(t, m.Draw("u0", code))
+	return m, st, c, code
+}
+
+func TestDealNeverReturnsOwnWish(t *testing.T) {
+	seen := map[string]int{}
+	for n := MinPlayers; n <= MaxPlayers; n++ {
+		for range 500 {
+			p := deal(n)
+			got := make([]bool, n)
+			for i, k := range p {
+				if i == k || got[k] {
+					t.Fatalf("bad deal %v", p)
+				}
+				got[k] = true
+			}
+			if n == 4 {
+				seen[fmt.Sprint(p)]++
+			}
+		}
+	}
+	if len(seen) != 9 { // every derangement of four
+		t.Fatalf("%d of 9 deals came up", len(seen))
+	}
+}
+
+func TestDrawNeedsHostPlayersAndWishes(t *testing.T) {
+	m, _, _, code := setup(t, 2)
+	must(t, m.Wish("u0", code, "a"))
+	must(t, m.Wish("u1", code, "b"))
+	refuse(t, m.Draw("u0", code), "draw with two players")
+	must(t, m.Join("u2", code))
+	refuse(t, m.Draw("u0", code), "draw with a wish missing")
+	refuse(t, m.Wish("u2", code, " \n "), "blank wish")
+	refuse(t, m.Wish("u2", code, strings.Repeat("愿", MaxWish+1)), "long wish")
+	must(t, m.Wish("u2", code, strings.Repeat("愿", MaxWish)))
+	refuse(t, m.Draw("u1", code), "draw by a guest")
+	must(t, m.Draw("u0", code))
+	refuse(t, m.Draw("u0", code), "second draw")
+	refuse(t, m.Wish("u1", code, "c"), "wish after the draw")
+	refuse(t, m.Join("late", code), "join after the draw")
+}
+
+func TestRoomHoldsTwenty(t *testing.T) {
+	m, _, _, code := setup(t, MaxPlayers)
+	refuse(t, m.Join("extra", code), "21st player")
+	if cur, _ := m.reg.Current("extra"); cur != "" {
+		t.Fatal("refused player is bound to the room")
+	}
+}
+
+func TestEachPlayerSeesOnlyTheirWishes(t *testing.T) {
+	m, _, _, code := drawn(t, 6)
+	for i := range 6 {
+		v, err := m.View(name(i), code)
+		must(t, err)
+		if v.King == nil || v.King.Username == name(i) || v.King.Wish != "wish-"+v.King.Username+"." {
+			t.Fatalf("king %+v", v.King)
+		}
+		b, _ := json.Marshal(v)
+		if n := strings.Count(string(b), "wish-"); n != 2 {
+			t.Fatalf("%s sees %d wishes", name(i), n)
+		}
+	}
+	_, err := m.View("stranger", code)
+	refuse(t, err, "view by a stranger")
+}
+
+func TestSummaryIsForTheHost(t *testing.T) {
+	m, _, _, code := setup(t, 3)
+	refuse(t, m.WriteCSV("u0", code, &bytes.Buffer{}), "summary before the draw")
+	must(t, m.Wish("u0", code, "=1+1"))
+	must(t, m.Wish("u1", code, "两行\n\"引号\", 逗号"))
+	must(t, m.Wish("u2", code, "c"))
+	must(t, m.Draw("u0", code))
+	refuse(t, m.WriteCSV("u1", code, &bytes.Buffer{}), "summary for a guest")
+	var out bytes.Buffer
+	must(t, m.WriteCSV("u0", code, &out))
+	rows, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(out.String(), "\ufeff"))).ReadAll()
+	must(t, err)
+	if len(rows) != 4 || rows[1][1] != "'=1+1" || rows[2][1] != "两行\n\"引号\", 逗号" {
+		t.Fatalf("%q", rows)
+	}
+	for _, row := range rows[1:] {
+		v, err := m.View(row[2], code)
+		must(t, err)
+		if v.King.Username != row[0] {
+			t.Fatalf("summary says %s serves %s, view says %s", row[2], row[0], v.King.Username)
+		}
+	}
+}
+
+func TestLeavingAndRemoving(t *testing.T) {
+	m, st, _, code := setup(t, 4)
+	refuse(t, m.Remove("u1", code, "u2"), "removal by a guest")
+	refuse(t, m.Remove("u0", code, "u0"), "host removing themselves")
+	sub, err := m.Subscribe("u3", code)
+	must(t, err)
+	must(t, m.Remove("u0", code, "u3"))
+	if msg := string(<-sub.C); !strings.Contains(msg, "removed") {
+		t.Fatal(msg)
+	}
+	must(t, m.Leave("u0", code))
+	if v, _ := m.View("u1", code); v.Host != "u1" {
+		t.Fatal("host role not passed on")
+	}
+	must(t, m.Leave("u1", code))
+	must(t, m.Leave("u2", code))
+	if len(st) != 0 || len(m.rooms) != 0 {
+		t.Fatal("empty room kept")
+	}
+}
+
+func TestLeavingAfterTheDrawKeepsTheDeal(t *testing.T) {
+	m, _, _, code := drawn(t, 3)
+	before, _ := m.View("u0", code)
+	must(t, m.Leave("u0", code))
+	if cur, _ := m.reg.Current("u0"); cur != "" {
+		t.Fatal("still bound to the room")
+	}
+	refuse(t, m.WriteCSV("u1", code, &bytes.Buffer{}), "summary after the host left")
+	must(t, m.Join("u0", code))
+	after, err := m.View("u0", code)
+	must(t, err)
+	if after.Host != "u0" || *after.King != *before.King {
+		t.Fatalf("%+v became %+v", before.King, after.King)
+	}
+}
+
+func TestExpiry(t *testing.T) {
+	m, _, c, code := setup(t, 3)
+	c.t = c.t.Add(IdleLimit - time.Second)
+	must(t, m.Wish("u1", code, "x")) // any action keeps a waiting room open
+	c.t = c.t.Add(IdleLimit - time.Second)
+	m.sweep()
+	_, err := m.View("u0", code)
+	must(t, err)
+	c.t = c.t.Add(time.Second)
+	m.sweep()
+	_, err = m.View("u0", code)
+	refuse(t, err, "stale room")
+
+	m, st, c, code := drawn(t, 3)
+	sub, err := m.Subscribe("u1", code)
+	must(t, err)
+	<-sub.C
+	c.t = c.t.Add(OpenAfterDraw - time.Second)
+	must(t, m.Leave("u2", code)) // acting does not extend a drawn room
+	m.sweep()
+	_, err = m.View("u0", code)
+	must(t, err)
+	c.t = c.t.Add(time.Second)
+	m.sweep()
+	if msg := string(<-sub.C); !strings.Contains(msg, "expired") {
+		t.Fatal(msg)
+	}
+	if cur, _ := m.reg.Current("u0"); cur != "" || len(st) != 0 {
+		t.Fatal("expired room left traces")
+	}
+}
+
+func TestRestore(t *testing.T) {
+	m, st, c, code := drawn(t, 4)
+	must(t, m.Leave("u3", code))
+	before, _ := m.View("u1", code)
+	m2 := NewManager(platform.NewRegistry(), noAvatars{}, st, t.Logf)
+	m2.now = m.now
+	m2.Restore([]store.RoomRow{{Code: code, Game: GameID, State: st[code]}})
+	after, err := m2.View("u1", code)
+	must(t, err)
+	if *after.King != *before.King || after.ExpiresAt != before.ExpiresAt {
+		t.Fatalf("%+v became %+v", before, after)
+	}
+	if cur, _ := m2.reg.Current("u3"); cur != "" {
+		t.Fatal("absent player bound after a restart")
+	}
+	c.t = c.t.Add(OpenAfterDraw)
+	m2.sweep()
+	if len(m2.rooms) != 0 {
+		t.Fatal("restored room did not expire")
+	}
+}

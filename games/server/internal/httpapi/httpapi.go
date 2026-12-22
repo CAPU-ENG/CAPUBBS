@@ -18,9 +18,11 @@ import (
 
 	"github.com/coder/websocket"
 
+	"capubbs/games/internal/angel"
 	"capubbs/games/internal/auth"
 	"capubbs/games/internal/cards"
 	"capubbs/games/internal/dixit"
+	"capubbs/games/internal/platform"
 	"capubbs/games/internal/rooms"
 )
 
@@ -29,7 +31,9 @@ type Server struct {
 	Forum          *auth.Forum
 	AssetBase      string // origin serving /bbsimg avatars; "" = same site
 	ForumBase      string // origin of the forum pages (registration); "" = same site
+	Registry       *platform.Registry
 	Rooms          *rooms.Manager
+	Angels         *angel.Manager
 	CardDir        string
 	WebDir         string
 	CookieDomain   string // shared cookie domain, e.g. chexie.net; "" = host only
@@ -48,7 +52,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /games/api/dixit/rooms", s.user(s.createRoom))
 	mux.HandleFunc("GET /games/api/dixit/rooms/{code}", s.user(s.getRoom))
 	mux.HandleFunc("POST /games/api/dixit/rooms/{code}/{action}", s.user(s.roomAction))
-	mux.HandleFunc("GET /games/ws/dixit/{code}", s.user(s.roomSocket))
+	mux.HandleFunc("GET /games/ws/dixit/{code}", s.user(s.dixitSocket))
+	mux.HandleFunc("POST /games/api/angel/rooms", s.user(s.createAngelRoom))
+	mux.HandleFunc("GET /games/api/angel/rooms/{code}", s.user(s.getAngelRoom))
+	mux.HandleFunc("GET /games/api/angel/rooms/{code}/wishes.csv", s.user(s.angelCSV))
+	mux.HandleFunc("POST /games/api/angel/rooms/{code}/{action}", s.user(s.angelAction))
+	mux.HandleFunc("GET /games/ws/angel/{code}", s.user(s.angelSocket))
 	if s.CardDir != "" {
 		mux.Handle("GET /games/cards/", http.StripPrefix("/games/cards/", cardFileServer(s.CardDir)))
 	}
@@ -75,7 +84,7 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 }
 
 func (s *Server) fail(w http.ResponseWriter, err error) {
-	if e, ok := rooms.AsError(err); ok {
+	if e, ok := platform.AsError(err); ok {
 		writeError(w, e.Status, e.Msg)
 		return
 	}
@@ -132,8 +141,8 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	}
 	if user != "" {
 		resp["username"] = user
-		if code := s.Rooms.CurrentRoom(user); code != "" {
-			resp["room"] = map[string]string{"code": code, "game": rooms.GameID}
+		if code, game := s.Registry.Current(user); code != "" {
+			resp["room"] = map[string]string{"code": code, "game": game}
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -366,14 +375,19 @@ const (
 	beatNotice = `{"type":"beat"}`
 )
 
-func (s *Server) roomSocket(w http.ResponseWriter, r *http.Request, user string) {
-	code := r.PathValue("code")
-	sub, err := s.Rooms.Subscribe(user, code)
+func (s *Server) dixitSocket(w http.ResponseWriter, r *http.Request, user string) {
+	sub, err := s.Rooms.Subscribe(user, r.PathValue("code"))
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
 	defer s.Rooms.Unsubscribe(sub)
+	s.serveSocket(w, r, user, sub.C)
+}
+
+// serveSocket upgrades the request and forwards one member's room messages.
+func (s *Server) serveSocket(w http.ResponseWriter, r *http.Request, user string, messages <-chan []byte) {
+	code := r.PathValue("code")
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: s.OriginPatterns})
 	if err != nil {
 		s.Logf("ws: room %s user %q: handshake: %v", code, user, err)
@@ -383,7 +397,7 @@ func (s *Server) roomSocket(w http.ResponseWriter, r *http.Request, user string)
 
 	start := time.Now()
 	s.Logf("ws: room %s user %q connected from %s", code, user, clientKey(r))
-	reason := s.pump(r.Context(), conn, sub.C)
+	reason := s.pump(r.Context(), conn, messages)
 	s.Logf("ws: room %s user %q disconnected after %s: %s", code, user, time.Since(start).Round(time.Second), reason)
 }
 

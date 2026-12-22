@@ -11,6 +11,7 @@ import (
 
 	"capubbs/games/internal/cards"
 	"capubbs/games/internal/dixit"
+	"capubbs/games/internal/platform"
 	"capubbs/games/internal/store"
 )
 
@@ -20,7 +21,7 @@ type memStore struct {
 	matches int
 }
 
-func (s *memStore) SaveRoom(code string, b []byte) {
+func (s *memStore) SaveRoom(_, code string, b []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.rooms[code] = b
@@ -48,7 +49,7 @@ func newTestManager() (*Manager, *memStore) { return newTestManagerBots(false) }
 
 func newTestManagerBots(allowBots bool) (*Manager, *memStore) {
 	st := &memStore{rooms: map[string][]byte{}}
-	return NewManager(cards.Placeholder(120, "/p/"), fakeAvatars{}, st, time.Hour, allowBots, func(string, ...any) {}), st
+	return NewManager(platform.NewRegistry(), cards.Placeholder(120, "/p/"), fakeAvatars{}, st, time.Hour, allowBots, func(string, ...any) {}), st
 }
 
 func must(t *testing.T, err error) {
@@ -73,6 +74,11 @@ func setupRoom(t *testing.T, n int) (*Manager, *memStore, string, []string) {
 	return m, st, code, users
 }
 
+func currentRoom(m *Manager, user string) string {
+	code, _ := m.reg.Current(user)
+	return code
+}
+
 func roomOf(m *Manager, code string) *Room { return m.room(code) }
 
 func TestOneRoomPerAccount(t *testing.T) {
@@ -85,7 +91,7 @@ func TestOneRoomPerAccount(t *testing.T) {
 	if err := m.Join(users[1], other); err == nil {
 		t.Fatal("joined second room")
 	}
-	if m.CurrentRoom(users[1]) != code {
+	if currentRoom(m, users[1]) != code {
 		t.Fatal("membership lost after failed join")
 	}
 	must(t, m.Leave(users[1], code))
@@ -169,7 +175,7 @@ func TestPauseResumeAndRejoin(t *testing.T) {
 	if !r.Paused {
 		t.Fatal("not paused")
 	}
-	if m.CurrentRoom(leaver) != "" {
+	if currentRoom(m, leaver) != "" {
 		t.Fatal("leaver still bound to room")
 	}
 	teller := g.Seats[g.Turn.Storyteller].Username
@@ -226,7 +232,7 @@ func TestTransferAndDissolve(t *testing.T) {
 		t.Fatalf("last message %s", last)
 	}
 	for _, u := range users {
-		if m.CurrentRoom(u) != "" {
+		if currentRoom(m, u) != "" {
 			t.Fatal("membership survived dissolve")
 		}
 	}
@@ -279,7 +285,7 @@ func TestRestoreFromSnapshot(t *testing.T) {
 	if strings.Join(r.Game.Seats[0].Hand, ",") != strings.Join(before, ",") {
 		t.Fatal("hand changed")
 	}
-	if m2.CurrentRoom(users[2]) != code {
+	if currentRoom(m2, users[2]) != code {
 		t.Fatal("membership not restored")
 	}
 	if time.Until(r.deadline) < 10*time.Second {
@@ -475,7 +481,7 @@ func TestIdleHostClosesWaitingRoom(t *testing.T) {
 	if !strings.Contains(string(last), `"hostIdle"`) {
 		t.Fatalf("last message %s", last)
 	}
-	if _, ok := st.rooms[code]; ok || m.CurrentRoom(users[0]) != "" {
+	if _, ok := st.rooms[code]; ok || currentRoom(m, users[0]) != "" {
 		t.Fatal("room not fully removed")
 	}
 }
@@ -536,13 +542,13 @@ func TestRoomCodesAreFourDigits(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if NormalizeCode(code) != code || code[0] == '0' || seen[code] {
+		if platform.NormalizeCode(code) != code || code[0] == '0' || seen[code] {
 			t.Fatalf("code %q", code)
 		}
 		seen[code] = true
 	}
 	for _, bad := range []string{"", "123", "12345", "12a4", "BE81A5CB"} {
-		if NormalizeCode(bad) != "" {
+		if platform.NormalizeCode(bad) != "" {
 			t.Fatalf("%q accepted", bad)
 		}
 	}
@@ -551,8 +557,8 @@ func TestRoomCodesAreFourDigits(t *testing.T) {
 func TestRestoreRenamesOldCodes(t *testing.T) {
 	m, _ := newTestManager()
 	m.Restore([]store.RoomRow{{Code: "BE81A5CB", State: []byte(`{"code":"BE81A5CB","host":"a","status":"lobby","members":[{"username":"a","role":"player"}]}`)}})
-	code := m.CurrentRoom("a")
-	if NormalizeCode(code) == "" {
+	code := currentRoom(m, "a")
+	if platform.NormalizeCode(code) == "" {
 		t.Fatalf("code %q", code)
 	}
 	if v, err := m.View("a", code); err != nil || v.Code != code {

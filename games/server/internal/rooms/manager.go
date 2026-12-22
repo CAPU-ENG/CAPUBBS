@@ -7,33 +7,21 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
-	"fmt"
 	mrand "math/rand/v2"
 	"net/http"
 	"slices"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
 	"capubbs/games/internal/cards"
 	"capubbs/games/internal/dixit"
+	"capubbs/games/internal/platform"
 	"capubbs/games/internal/store"
 )
 
 const GameID = "dixit"
 
-// Error is a user-facing failure with an HTTP status.
-type Error struct {
-	Status int
-	Msg    string
-}
-
-func (e *Error) Error() string { return e.Msg }
-
-func errf(status int, format string, args ...any) *Error {
-	return &Error{Status: status, Msg: fmt.Sprintf(format, args...)}
-}
+var errf = platform.Errorf
 
 var (
 	errNoRoom   = errf(http.StatusNotFound, "房间不存在")
@@ -51,15 +39,15 @@ type AvatarResolver interface {
 
 // Persister is the subset of the store the rooms need.
 type Persister interface {
-	SaveRoom(code string, state []byte)
+	SaveRoom(game, code string, state []byte)
 	DeleteRoom(code string)
 	SaveMatch(ctx context.Context, game, room string, startedAt, finishedAt time.Time, players []store.MatchPlayer, record []byte) error
 }
 
 type Manager struct {
-	mu       sync.Mutex
-	rooms    map[string]*Room
-	userRoom map[string]string
+	mu    sync.Mutex
+	rooms map[string]*Room
+	reg   *platform.Registry
 
 	deck      *cards.Catalogue
 	avatars   AvatarResolver
@@ -69,10 +57,10 @@ type Manager struct {
 	logf      func(string, ...any)
 }
 
-func NewManager(deck *cards.Catalogue, avatars AvatarResolver, persist Persister, idle time.Duration, allowBots bool, logf func(string, ...any)) *Manager {
+func NewManager(reg *platform.Registry, deck *cards.Catalogue, avatars AvatarResolver, persist Persister, idle time.Duration, allowBots bool, logf func(string, ...any)) *Manager {
 	return &Manager{
 		rooms:     map[string]*Room{},
-		userRoom:  map[string]string{},
+		reg:       reg,
 		deck:      deck,
 		avatars:   avatars,
 		persist:   persist,
@@ -104,91 +92,19 @@ func newRng() *mrand.Rand {
 	return mrand.New(mrand.NewChaCha8(seed))
 }
 
-const (
-	firstCode = 1000
-	codeCount = 9000
-	// Far above any real load; it keeps finding a free code quick.
-	maxRooms = codeCount / 2
-)
-
-// freeCode picks an unused 4-digit room code. Call it with m.mu held.
-func (m *Manager) freeCode() (string, error) {
-	if len(m.rooms) >= maxRooms {
-		return "", errf(http.StatusServiceUnavailable, "房间已满，请稍后再试")
-	}
-	for {
-		code := strconv.Itoa(firstCode + mrand.IntN(codeCount))
-		if m.rooms[code] == nil {
-			return code, nil
-		}
-	}
-}
-
-// NormalizeCode trims a room code; it returns "" when malformed.
-func NormalizeCode(code string) string {
-	code = strings.TrimSpace(code)
-	if len(code) != 4 {
-		return ""
-	}
-	for _, c := range code {
-		if c < '0' || c > '9' {
-			return ""
-		}
-	}
-	return code
-}
-
-// CurrentRoom returns the code of the room the user is in, if any.
-func (m *Manager) CurrentRoom(user string) string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.userRoom[user]
-}
-
 func (m *Manager) room(code string) *Room {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.rooms[NormalizeCode(code)]
-}
-
-// reserve binds user to code unless they are already in another room.
-func (m *Manager) reserve(user, code string) *Error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if cur, ok := m.userRoom[user]; ok && cur != code {
-		return errf(http.StatusConflict, "你已在房间 %s 中", cur)
-	}
-	m.userRoom[user] = code
-	return nil
-}
-
-func (m *Manager) release(user, code string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.userRoom[user] == code {
-		delete(m.userRoom, user)
-	}
+	return m.rooms[platform.NormalizeCode(code)]
 }
 
 func (m *Manager) Create(user string) (string, error) {
-	m.mu.Lock()
-	if cur, ok := m.userRoom[user]; ok {
-		m.mu.Unlock()
-		return "", errf(http.StatusConflict, "你已在房间 %s 中", cur)
-	}
-	now := time.Now()
-	m.mu.Unlock()
 	avatar := m.avatar(user)
-	m.mu.Lock()
-	if cur, ok := m.userRoom[user]; ok {
-		m.mu.Unlock()
-		return "", errf(http.StatusConflict, "你已在房间 %s 中", cur)
-	}
-	code, err := m.freeCode()
+	code, err := m.reg.Open(GameID, user)
 	if err != nil {
-		m.mu.Unlock()
 		return "", err
 	}
+	now := time.Now()
 	r := &Room{
 		mgr:        m,
 		rng:        newRng(),
@@ -202,14 +118,13 @@ func (m *Manager) Create(user string) (string, error) {
 		lastActive: now,
 	}
 	r.resetHostClock()
-	m.rooms[code] = r
-	m.userRoom[user] = code
-	m.mu.Unlock()
-
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.Slots[0] = user
+	m.mu.Lock()
+	m.rooms[code] = r
+	m.mu.Unlock()
 	r.save()
-	r.mu.Unlock()
 	return code, nil
 }
 
@@ -243,17 +158,17 @@ func (m *Manager) do(user, code string, fn func(r *Room) error) error {
 }
 
 func (m *Manager) Join(user, code string) error {
-	code = NormalizeCode(code)
+	code = platform.NormalizeCode(code)
 	if m.room(code) == nil {
 		return errNoRoom
 	}
-	if err := m.reserve(user, code); err != nil {
+	if err := m.reg.Claim(user, code); err != nil {
 		return err
 	}
 	avatar := m.avatar(user)
 	err := m.do(user, code, func(r *Room) error { return r.join(user, avatar) })
 	if err != nil {
-		m.release(user, code)
+		m.reg.Release(user, code)
 	}
 	return err
 }
@@ -429,13 +344,11 @@ func (m *Manager) Restore(rows []store.RoomRow) {
 			m.persist.DeleteRoom(r.Code)
 			continue
 		}
-		m.mu.Lock()
 		renamed := false
-		if NormalizeCode(r.Code) == "" {
+		if platform.NormalizeCode(r.Code) == "" {
 			// Rooms from before 4-digit codes get a new one.
-			code, err := m.freeCode()
+			code, err := m.reg.NewCode(GameID)
 			if err != nil {
-				m.mu.Unlock()
 				m.logf("restore %s: %v", r.Code, err)
 				continue
 			}
@@ -443,12 +356,15 @@ func (m *Manager) Restore(rows []store.RoomRow) {
 			m.persist.DeleteRoom(r.Code)
 			r.Code, renamed = code, true
 		}
-		m.rooms[r.Code] = r
+		var users []string
 		for _, mem := range r.Members {
 			if !mem.Bot {
-				m.userRoom[mem.Username] = r.Code
+				users = append(users, mem.Username)
 			}
 		}
+		m.reg.Restore(GameID, r.Code, users)
+		m.mu.Lock()
+		m.rooms[r.Code] = r
 		m.mu.Unlock()
 		r.mu.Lock()
 		r.resumeClock()

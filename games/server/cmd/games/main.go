@@ -17,9 +17,11 @@ import (
 
 	_ "github.com/go-sql-driver/mysql"
 
+	"capubbs/games/internal/angel"
 	"capubbs/games/internal/auth"
 	"capubbs/games/internal/cards"
 	"capubbs/games/internal/httpapi"
+	"capubbs/games/internal/platform"
 	"capubbs/games/internal/rooms"
 	"capubbs/games/internal/store"
 )
@@ -104,19 +106,28 @@ func main() {
 	if allowBots {
 		logf("bots: enabled, hosts can fill seats with 机器人")
 	}
-	mgr := rooms.NewManager(deck, auth.NewAvatars(forum), st, idle, allowBots, logf)
+	reg := platform.NewRegistry()
+	avatars := auth.NewAvatars(forum)
+	mgr := rooms.NewManager(reg, deck, avatars, st, idle, allowBots, logf)
 	saved, err := st.LoadRooms(context.Background())
 	if err != nil {
 		log.Fatalf("load rooms: %v", err)
 	}
-	mgr.Restore(saved)
+	byGame := map[string][]store.RoomRow{}
+	for _, row := range saved {
+		byGame[row.Game] = append(byGame[row.Game], row)
+	}
+	mgr.Restore(byGame[rooms.GameID])
+	angels := angel.NewManager(reg, avatars, st, logf)
+	angels.Restore(byGame[angel.GameID])
 	logf("restored %d rooms", len(saved))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	storeCtx, stopStore := context.WithCancel(context.Background())
-	go st.Run(storeCtx, rooms.GameID, logf)
+	go st.Run(storeCtx, logf)
 	go mgr.RunJanitor(ctx)
+	go angels.RunJanitor(ctx)
 
 	var origins []string
 	if v := env("GAMES_ORIGIN_PATTERNS", ""); v != "" {
@@ -124,7 +135,9 @@ func main() {
 	}
 	api := &httpapi.Server{
 		Auth:           auth.New(forum, logf),
+		Registry:       reg,
 		Rooms:          mgr,
+		Angels:         angels,
 		WebDir:         env("GAMES_WEB_DIR", "../web/dist"),
 		Forum:          forum,
 		AssetBase:      strings.TrimRight(env("GAMES_ASSET_BASE", ""), "/"),

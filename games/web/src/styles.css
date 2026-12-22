@@ -291,7 +291,8 @@ h1, h2, h3, p { margin: 0; }
   scrollbar-width: none;
 }
 .banner-row::-webkit-scrollbar { display: none; }
-.banner-row .banner { flex: 0 0 100%; aspect-ratio: 12 / 5; scroll-snap-align: center; cursor: pointer; }
+/* Narrower than the row, so the next game shows at the edge. */
+.banner-row .banner { flex: 0 0 88%; aspect-ratio: 12 / 5; scroll-snap-align: center; cursor: pointer; }
 
 /* Dixit lobby */
 .lobby-panel { display: flex; flex-direction: column; gap: 14px; padding-top: 8px; }
@@ -918,6 +919,7 @@ button.seat-circle:active { background: var(--brand-soft); }
   aspect-ratio: 2 / 1;
   cursor: default;
 }
+.banner-angel { background: linear-gradient(135deg, #7a4a12 0%, #c08a1e 45%, #5d7fa8 100%); }
 .banner-art {
   position: absolute;
   inset: 0;
@@ -1003,6 +1005,21 @@ button.seat-circle:active { background: var(--brand-soft); }
 .rule-title { font-size: 0.8125rem; font-weight: 700; color: var(--brand-strong); margin-bottom: 4px; }
 .rule-list { margin: 0; padding-left: 18px; color: var(--text); font-size: 0.875rem; line-height: 1.7; }
 .rule-list li { margin-bottom: 2px; }
+
+/* 国王与天使 */
+.angel-room { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.angel-room .copy-link { margin-top: 0; }
+.wish-form { display: flex; flex-direction: column; gap: 10px; }
+.wish-form textarea { resize: none; }
+.wish-text { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-strong); }
+.wish-card { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 24px 18px 32px; border-color: var(--gold); text-align: center; }
+.wish-role { color: var(--gold); font-size: 0.8125rem; font-weight: 700; }
+.wish-king { max-width: 100%; overflow-wrap: anywhere; font-weight: 700; color: var(--text-strong); }
+.wish-card .wish-text { margin-top: 16px; font-size: 1.25rem; font-weight: 600; line-height: 1.6; }
+.wish-image { display: flex; flex-direction: column; align-items: center; gap: 12px; color: #fff; }
+.wish-image img { max-height: calc(100dvh - 160px); border-radius: var(--radius); }
+/* The one image that must answer a long press. */
+.saveable { pointer-events: auto; -webkit-touch-callout: default; -webkit-user-select: auto; user-select: auto; }
 
 /* Viewer */
 .viewer {

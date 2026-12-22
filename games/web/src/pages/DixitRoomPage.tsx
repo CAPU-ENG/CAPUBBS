@@ -1,26 +1,20 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, type Me, type SlotView } from '../api';
+import { api, type Me, type RoomView, type SlotView } from '../api';
 import { navigate, roomPath } from '../router';
-import { useRoom, type GoneReason } from '../useRoom';
+import { useRoom } from '../useRoom';
 import { copyText } from '../copy';
+import { DIXIT_RULES } from '../rules';
 import { useFullscreen } from '../fullscreen';
 import TopBar from '../components/TopBar';
 import ConfirmDialog from '../components/ConfirmDialog';
+import RoomFallback from '../components/RoomFallback';
+import RulesButton from '../components/RulesButton';
 import RulesSheet from '../components/RulesSheet';
 import RankingSheet from '../components/RankingSheet';
 import RoomLobby from './dixit/RoomLobby';
 import RoomMatch from './dixit/RoomMatch';
 import RoomFinished from './dixit/RoomFinished';
 import HistorySheet from './dixit/HistorySheet';
-
-const goneText: Record<GoneReason, string> = {
-  dissolved: '房间已解散',
-  left: '你已退出房间',
-  idle: '房间已关闭',
-  hostIdle: '房主 10 分钟未操作，房间已解散',
-  empty: '房间已关闭',
-  missing: '房间不存在',
-};
 
 export type RunAction = (action: string, body?: Record<string, unknown>) => Promise<boolean>;
 
@@ -38,7 +32,7 @@ interface Props {
 }
 
 export default function DixitRoomPage({ code, me, onLeft }: Props) {
-  const { view, error, gone, connected, clockOffset } = useRoom(code, onLeft);
+  const { view, error, gone, connected, clockOffset } = useRoom<RoomView>('dixit', code, onLeft);
   useFullscreen();
   const [toast, setToast] = useState('');
   const [busy, setBusy] = useState(false);
@@ -65,7 +59,7 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
     async (action, body) => {
       setBusy(true);
       try {
-        await api.action(code, action, body);
+        await api.action('dixit', code, action, body);
         return true;
       } catch (err) {
         setToast(err instanceof Error ? err.message : '操作失败');
@@ -78,45 +72,13 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
   );
 
   const copyInvite = async () => {
-    const url = `${window.location.origin}${roomPath(code)}`;
+    const url = `${window.location.origin}${roomPath('dixit', code)}`;
     setToast((await copyText(url)) ? '邀请链接已复制' : url);
   };
 
   if (gone === 'dissolved' || gone === 'left') return null;
-  if (gone) {
-    return (
-      <main className="page">
-        <TopBar title="只言片语" back="/games/dixit" />
-        <section className="center-block">
-          <p className="muted">{goneText[gone]}</p>
-          <button className="btn primary" onClick={() => navigate('/games/dixit', true)}>返回大厅</button>
-        </section>
-      </main>
-    );
-  }
-
-  if (error || !view) {
-    return (
-      <main className="page">
-        <TopBar title="只言片语" back="/games/dixit" />
-        <section className="center-block">
-          {error ? (
-            <>
-              <p className="error-text">{error}</p>
-              {me.room && me.room.code !== code ? (
-                <button className="btn primary" onClick={() => navigate(roomPath(me.room!.code), true)}>
-                  前往房间 {me.room.code}
-                </button>
-              ) : (
-                <button className="btn" onClick={() => navigate('/games/dixit', true)}>返回大厅</button>
-              )}
-            </>
-          ) : (
-            <span className="spinner" />
-          )}
-        </section>
-      </main>
-    );
+  if (gone || error || !view) {
+    return <RoomFallback game="dixit" title="只言片语" code={code} me={me} gone={gone} error={error} />;
   }
 
   const isHost = view.host === view.you.username;
@@ -178,13 +140,7 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
                 </svg>
               </button>
             )}
-            <button className="icon-btn" aria-label="游戏规则" onClick={() => setRulesOpen(true)}>
-              <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="9" />
-                <path d="M9.6 9.3a2.5 2.5 0 1 1 3.3 2.4c-.6.2-.9.7-.9 1.3v.5" />
-                <circle cx="12" cy="17" r="0.9" fill="currentColor" stroke="none" />
-              </svg>
-            </button>
+            <RulesButton onClick={() => setRulesOpen(true)} />
           </span>
         }
       />
@@ -254,7 +210,7 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
         </div>
       )}
       {historyOpen && view.match && <HistorySheet match={view.match} onClose={() => setHistoryOpen(false)} />}
-      {rulesOpen && <RulesSheet onClose={() => setRulesOpen(false)} />}
+      {rulesOpen && <RulesSheet sections={DIXIT_RULES} onClose={() => setRulesOpen(false)} />}
       {rankingOpen && view.match && (
         <RankingSheet match={view.match} slots={view.slots} onClose={() => setRankingOpen(false)} />
       )}

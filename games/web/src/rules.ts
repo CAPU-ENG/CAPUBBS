@@ -3,6 +3,25 @@ export interface RuleSection {
   items: string[];
 }
 
+export const ANGEL_RULES: RuleSection[] = [
+  {
+    title: '许愿',
+    items: ['3–20 人，每人写下一个愿望，分配前可以修改。', '所有人都许愿后，由房主分配。'],
+  },
+  {
+    title: '分配',
+    items: [
+      '每人随机得到另一个人的愿望，不会得到自己的。',
+      '愿望的主人是你的国王，你是对方的天使；国王看不到自己的天使是谁。',
+      '房主可以下载全部愿望与分配结果。',
+    ],
+  },
+  {
+    title: '解散',
+    items: ['分配 10 分钟后房间自动解散，请及时保存愿望。'],
+  },
+];
+
 export const DIXIT_RULES: RuleSection[] = [
   {
     title: '这是什么游戏',

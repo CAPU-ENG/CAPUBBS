@@ -1,0 +1,275 @@
+import { useEffect, useState } from 'react';
+import { api, wishesFileUrl, type AngelView, type Me } from '../api';
+import { copyText } from '../copy';
+import { navigate, roomPath } from '../router';
+import { ANGEL_RULES } from '../rules';
+import { useNow, useRoom } from '../useRoom';
+import { downloadCanvas, drawWish, SAVE_BY_HOLDING } from '../wishImage';
+import Avatar from '../components/Avatar';
+import ConfirmDialog from '../components/ConfirmDialog';
+import RoomFallback from '../components/RoomFallback';
+import RulesButton from '../components/RulesButton';
+import RulesSheet from '../components/RulesSheet';
+import TopBar from '../components/TopBar';
+
+type Run = (action: string, body?: Record<string, unknown>) => Promise<boolean>;
+
+interface Confirm {
+  message: string;
+  label: string;
+  danger?: boolean;
+  action: () => void;
+}
+
+interface Props {
+  code: string;
+  me: Me;
+  onLeft: () => void;
+}
+
+export default function AngelRoomPage({ code, me, onLeft }: Props) {
+  const { view, error, gone, connected, clockOffset } = useRoom<AngelView>('angel', code, onLeft);
+  const [toast, setToast] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState<Confirm | null>(null);
+  const [rulesOpen, setRulesOpen] = useState(false);
+
+  useEffect(() => {
+    if (!toast) return;
+    const id = window.setTimeout(() => setToast(''), 2600);
+    return () => window.clearTimeout(id);
+  }, [toast]);
+
+  useEffect(() => {
+    if (!gone) return;
+    onLeft();
+    if (gone === 'dissolved' || gone === 'left') navigate('/games/angel', true);
+  }, [gone, onLeft]);
+
+  const run: Run = async (action, body) => {
+    setBusy(true);
+    try {
+      await api.action('angel', code, action, body);
+      return true;
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : '操作失败');
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const copyInvite = async () => {
+    const url = `${window.location.origin}${roomPath('angel', code)}`;
+    setToast((await copyText(url)) ? '邀请链接已复制' : url);
+  };
+
+  if (gone === 'dissolved' || gone === 'left') return null;
+  if (gone || error || !view) {
+    return <RoomFallback game="angel" title="国王与天使" code={code} me={me} gone={gone} error={error} />;
+  }
+
+  const isHost = view.host === view.you;
+  const ask = (message: string, label: string, action: string, body?: Record<string, unknown>, danger = true) =>
+    setConfirm({ message, label, danger, action: () => void run(action, body) });
+
+  return (
+    <main className="page">
+      <TopBar
+        title="国王与天使"
+        back="/games/angel"
+        live={connected}
+        hideUser
+        right={<RulesButton onClick={() => setRulesOpen(true)} />}
+      />
+
+      {view.drawn && view.king ? (
+        <Received view={view} king={view.king} isHost={isHost} clockOffset={clockOffset} onError={setToast} />
+      ) : (
+        <Wishing
+          view={view}
+          isHost={isHost}
+          busy={busy}
+          run={run}
+          onInvite={() => void copyInvite()}
+          onRemove={(to) => ask(`将 ${to} 移出房间？`, '移出', 'remove', { to })}
+          onDraw={() => ask(`共 ${view.players.length} 人，确定分配愿望？`, '分配', 'draw', undefined, false)}
+        />
+      )}
+
+      <footer className="room-footer">
+        <button className="btn" onClick={() => ask('确定退出房间？', '退出', 'leave')}>退出房间</button>
+        {isHost && (
+          <button className="btn danger-outline" onClick={() => ask('确定解散房间？', '解散', 'dissolve')}>解散房间</button>
+        )}
+      </footer>
+
+      {confirm && (
+        <ConfirmDialog
+          message={confirm.message}
+          confirmLabel={confirm.label}
+          danger={confirm.danger}
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => {
+            confirm.action();
+            setConfirm(null);
+          }}
+        />
+      )}
+      {rulesOpen && <RulesSheet sections={ANGEL_RULES} onClose={() => setRulesOpen(false)} />}
+      {toast && <div className="toast" role="status">{toast}</div>}
+    </main>
+  );
+}
+
+interface WishingProps {
+  view: AngelView;
+  isHost: boolean;
+  busy: boolean;
+  run: Run;
+  onInvite: () => void;
+  onRemove: (username: string) => void;
+  onDraw: () => void;
+}
+
+function Wishing({ view, isHost, busy, run, onInvite, onRemove, onDraw }: WishingProps) {
+  const waiting = view.players.filter((p) => !p.ready).length;
+  const enough = view.players.length >= view.minPlayers;
+
+  return (
+    <>
+      <section className="panel angel-room">
+        <div>
+          <p className="room-code-label">房间码</p>
+          <p className="room-code">{view.code}</p>
+        </div>
+        <button className="btn copy-link" onClick={onInvite}>复制房间链接</button>
+      </section>
+
+      <WishForm saved={view.wish} max={view.maxWish} busy={busy} run={run} />
+
+      <section className="panel">
+        <h2 className="panel-title">玩家 <span className="count">{view.players.length}/{view.maxPlayers}</span></h2>
+        <ul className="member-list">
+          {view.players.map((p) => (
+            <li key={p.username} className={`member${p.online ? '' : ' offline'}`}>
+              <Avatar username={p.username} avatar={p.avatar} size={30} />
+              <span className="member-name">{p.username}</span>
+              {p.username === view.host && <span className="tag">房主</span>}
+              <span className={`tag${p.ready ? ' brand' : ''}`}>{p.ready ? '已许愿' : '未许愿'}</span>
+              {isHost && p.username !== view.you && (
+                <button className="link-btn" disabled={busy} onClick={() => onRemove(p.username)}>移出</button>
+              )}
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      {isHost && (
+        <div className="sticky-action">
+          <button className="btn primary wide" disabled={!enough || waiting > 0 || busy} onClick={onDraw}>
+            {!enough ? `至少 ${view.minPlayers} 人` : waiting > 0 ? `${waiting} 人未许愿` : '分配愿望'}
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+function WishForm({ saved, max, busy, run }: { saved: string; max: number; busy: boolean; run: Run }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const writing = editing || !saved;
+
+  const submit = async () => {
+    if (await run('wish', { wish: draft })) setEditing(false);
+  };
+
+  return (
+    <section className="panel">
+      <h2 className="panel-title">我的愿望</h2>
+      {writing ? (
+        <div className="wish-form">
+          <textarea
+            className="input"
+            aria-label="我的愿望"
+            rows={4}
+            maxLength={max}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+          />
+          <div className="button-row">
+            {editing && <button className="btn" disabled={busy} onClick={() => setEditing(false)}>取消</button>}
+            <button className="btn primary" disabled={busy || !draft.trim()} onClick={() => void submit()}>
+              {saved ? '保存' : '许愿'}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="wish-form">
+          <p className="wish-text">{saved}</p>
+          <button
+            className="btn"
+            onClick={() => {
+              setDraft(saved);
+              setEditing(true);
+            }}
+          >
+            修改
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+interface ReceivedProps {
+  view: AngelView;
+  king: NonNullable<AngelView['king']>;
+  isHost: boolean;
+  clockOffset: number;
+  onError: (message: string) => void;
+}
+
+function Received({ view, king, isHost, clockOffset, onError }: ReceivedProps) {
+  const now = useNow(clockOffset, true);
+  const [image, setImage] = useState('');
+  const left = Math.max(0, Math.ceil((view.expiresAt - now) / 1000));
+
+  const save = async () => {
+    try {
+      const canvas = drawWish(king.username, king.wish);
+      // A data URL, because in-app browsers cannot save blob images.
+      if (SAVE_BY_HOLDING) setImage(canvas.toDataURL('image/png'));
+      else await downloadCanvas(canvas, `国王与天使-${view.code}.png`);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : '图片生成失败');
+    }
+  };
+
+  return (
+    <>
+      <p className="status-line">
+        {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')} 后解散
+      </p>
+      <section className="panel wish-card">
+        <p className="wish-role">国王</p>
+        <Avatar username={king.username} avatar={king.avatar} size={56} />
+        <p className="wish-king">{king.username}</p>
+        <p className="wish-text">{king.wish}</p>
+      </section>
+      <button className="btn primary wide" onClick={() => void save()}>下载图片</button>
+      {isHost && <a className="btn wide" href={wishesFileUrl(view.code)} download>下载愿望汇总表</a>}
+
+      {image && (
+        <div className="overlay" onClick={() => setImage('')}>
+          <div className="wish-image" role="dialog" aria-modal="true" aria-label="长按图片保存" onClick={(e) => e.stopPropagation()}>
+            <img className="saveable" src={image} alt="愿望图片" />
+            <p>长按图片保存</p>
+            <button className="btn" onClick={() => setImage('')}>关闭</button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

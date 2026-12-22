@@ -14,17 +14,22 @@ import (
 //go:embed schema.sql
 var Schema string
 
+type snapshot struct {
+	game  string
+	state []byte
+}
+
 type Store struct {
 	db *sql.DB
 
 	mu      sync.Mutex
-	pending map[string]*[]byte // room code -> latest snapshot, nil = delete
+	pending map[string]*snapshot // room code -> latest snapshot, nil = delete
 	wake    chan struct{}
 	done    chan struct{}
 }
 
 func New(db *sql.DB) *Store {
-	return &Store{db: db, pending: map[string]*[]byte{}, wake: make(chan struct{}, 1), done: make(chan struct{})}
+	return &Store{db: db, pending: map[string]*snapshot{}, wake: make(chan struct{}, 1), done: make(chan struct{})}
 }
 
 // Migrate creates the game tables when they do not exist.
@@ -64,9 +69,9 @@ func (s *Store) LoadRooms(ctx context.Context) ([]RoomRow, error) {
 }
 
 // SaveRoom queues a snapshot; only the latest snapshot per room is written.
-func (s *Store) SaveRoom(code string, state []byte) {
+func (s *Store) SaveRoom(game, code string, state []byte) {
 	s.mu.Lock()
-	s.pending[code] = &state
+	s.pending[code] = &snapshot{game: game, state: state}
 	s.mu.Unlock()
 	s.signal()
 }
@@ -86,15 +91,15 @@ func (s *Store) signal() {
 }
 
 // Run writes queued snapshots until ctx ends, then flushes what is left.
-func (s *Store) Run(ctx context.Context, game string, logf func(string, ...any)) {
+func (s *Store) Run(ctx context.Context, logf func(string, ...any)) {
 	defer close(s.done)
 	for {
 		select {
 		case <-ctx.Done():
-			s.flush(context.Background(), game, logf)
+			s.flush(context.Background(), logf)
 			return
 		case <-s.wake:
-			s.flush(ctx, game, logf)
+			s.flush(ctx, logf)
 			// Coalesce bursts of updates.
 			select {
 			case <-ctx.Done():
@@ -107,20 +112,20 @@ func (s *Store) Run(ctx context.Context, game string, logf func(string, ...any))
 // Wait blocks until Run has flushed and returned.
 func (s *Store) Wait() { <-s.done }
 
-func (s *Store) flush(ctx context.Context, game string, logf func(string, ...any)) {
+func (s *Store) flush(ctx context.Context, logf func(string, ...any)) {
 	s.mu.Lock()
 	batch := s.pending
-	s.pending = map[string]*[]byte{}
+	s.pending = map[string]*snapshot{}
 	s.mu.Unlock()
-	for code, state := range batch {
+	for code, snap := range batch {
 		var err error
-		if state == nil {
+		if snap == nil {
 			_, err = s.db.ExecContext(ctx, "DELETE FROM games_rooms WHERE code = ?", code)
 		} else {
 			_, err = s.db.ExecContext(ctx,
 				"INSERT INTO games_rooms (code, game, state, updated_at) VALUES (?, ?, ?, ?) "+
-					"ON DUPLICATE KEY UPDATE state = VALUES(state), updated_at = VALUES(updated_at)",
-				code, game, *state, time.Now().Unix())
+					"ON DUPLICATE KEY UPDATE game = VALUES(game), state = VALUES(state), updated_at = VALUES(updated_at)",
+				code, snap.game, snap.state, time.Now().Unix())
 		}
 		if err != nil {
 			logf("store: room %s: %v", code, err)

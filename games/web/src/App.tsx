@@ -7,6 +7,8 @@ import HomePage from './pages/HomePage';
 import LoginPage from './pages/LoginPage';
 import DixitLobbyPage from './pages/DixitLobbyPage';
 import DixitRoomPage from './pages/DixitRoomPage';
+import AngelLobbyPage from './pages/AngelLobbyPage';
+import AngelRoomPage from './pages/AngelRoomPage';
 
 export default function App() {
   return (
@@ -36,7 +38,7 @@ function Routes() {
   }, [refreshMe, path]);
 
   useEffect(() => {
-    document.title = route.name === 'home' ? 'Games' : '只言片语';
+    document.title = route.name === 'home' ? 'Games' : route.name.startsWith('angel') ? '国王与天使' : '只言片语';
   }, [route.name]);
 
   if (error && !me) {
@@ -75,6 +77,10 @@ function Page({ route, me, onLeft }: { route: ReturnType<typeof matchRoute>; me:
       return <DixitLobbyPage me={me} />;
     case 'dixitRoom':
       return <DixitRoomPage key={route.code} code={route.code} me={me} onLeft={onLeft} />;
+    case 'angel':
+      return <AngelLobbyPage me={me} />;
+    case 'angelRoom':
+      return <AngelRoomPage key={route.code} code={route.code} me={me} onLeft={onLeft} />;
     default:
       return (
         <main className="page center">

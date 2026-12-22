@@ -1,7 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, ApiError, roomSocketUrl, type RoomView } from './api';
+import { api, ApiError, roomSocketUrl, type GameId } from './api';
 
-export type GoneReason = 'dissolved' | 'left' | 'idle' | 'hostIdle' | 'empty' | 'missing';
+export type GoneReason = 'dissolved' | 'left' | 'idle' | 'hostIdle' | 'empty' | 'missing' | 'removed' | 'stale' | 'expired';
+
+export const goneText: Record<GoneReason, string> = {
+  dissolved: '房间已解散',
+  left: '你已退出房间',
+  idle: '房间已关闭',
+  hostIdle: '房主 10 分钟未操作，房间已解散',
+  empty: '房间已关闭',
+  missing: '房间不存在',
+  removed: '你已被移出房间',
+  stale: '10 分钟无人操作，房间已解散',
+  expired: '房间已解散',
+};
 
 /** The server speaks at least every 10 s; longer silence means the link is dead. */
 const SILENCE_LIMIT = 25_000;
@@ -9,8 +21,8 @@ const OPEN_LIMIT = 10_000;
 /** After this long in the background the connection is replaced on return. */
 const AWAY_LIMIT = 10_000;
 
-interface RoomState {
-  view: RoomView | null;
+interface RoomState<V> {
+  view: V | null;
   error: string;
   gone: GoneReason | null;
   connected: boolean;
@@ -18,11 +30,11 @@ interface RoomState {
 }
 
 /** onSignedOut runs when the session has ended; the page then asks to sign in and returns here. */
-export function useRoom(code: string, onSignedOut: () => void) {
-  const [state, setState] = useState<RoomState>({ view: null, error: '', gone: null, connected: false, clockOffset: 0 });
+export function useRoom<V extends { serverNow: number }>(game: GameId, code: string, onSignedOut: () => void) {
+  const [state, setState] = useState<RoomState<V>>({ view: null, error: '', gone: null, connected: false, clockOffset: 0 });
   const goneRef = useRef(false);
 
-  const accept = useCallback((view: RoomView) => {
+  const accept = useCallback((view: V) => {
     setState((s) => ({ ...s, view, error: '', clockOffset: view.serverNow - Date.now() }));
   }, []);
 
@@ -42,7 +54,7 @@ export function useRoom(code: string, onSignedOut: () => void) {
 
     const load = async () => {
       try {
-        accept(await api.room(code));
+        accept(await api.room<V>(game, code));
         joined = true;
         return;
       } catch (err) {
@@ -50,9 +62,9 @@ export function useRoom(code: string, onSignedOut: () => void) {
         if (!(err instanceof ApiError) || err.status !== 403 || joined) throw err;
       }
       // Not a member yet: invite links join directly.
-      await api.action(code, 'join');
+      await api.action(game, code, 'join');
       joined = true;
-      accept(await api.room(code));
+      accept(await api.room<V>(game, code));
     };
 
     // A dead link never reports itself on some networks, so the old socket is
@@ -81,7 +93,7 @@ export function useRoom(code: string, onSignedOut: () => void) {
     };
 
     const connect = () => {
-      const ws = new WebSocket(roomSocketUrl(code));
+      const ws = new WebSocket(roomSocketUrl(game, code));
       socket = ws;
       watchdog = window.setTimeout(lost, OPEN_LIMIT);
       ws.onopen = () => {
@@ -93,7 +105,7 @@ export function useRoom(code: string, onSignedOut: () => void) {
         alive();
         try {
           const msg = JSON.parse(event.data as string);
-          if (msg.type === 'state') accept(msg.room as RoomView);
+          if (msg.type === 'state') accept(msg.room as V);
           else if (msg.type === 'gone') markGone(msg.reason as GoneReason);
         } catch {
           /* ignore malformed frames */
@@ -154,7 +166,7 @@ export function useRoom(code: string, onSignedOut: () => void) {
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('online', refresh);
     };
-  }, [code, accept, markGone, onSignedOut]);
+  }, [game, code, accept, markGone, onSignedOut]);
 
   return state;
 }

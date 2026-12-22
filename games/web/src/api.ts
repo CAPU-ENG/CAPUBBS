@@ -4,9 +4,11 @@ export type Role = 'player' | 'spectator';
 export type RoomStatus = 'lobby' | 'playing' | 'finished';
 export type Phase = 'story' | 'submit' | 'vote' | 'reveal' | 'finished';
 
+export type GameId = 'dixit' | 'angel';
+
 export interface Me {
   username: string | null;
-  room: { code: string; game: string } | null;
+  room: { code: string; game: GameId } | null;
   canLogin: boolean;
 }
 
@@ -126,6 +128,29 @@ export interface RoomView {
   serverNow: number;
 }
 
+export interface AngelPlayer {
+  username: string;
+  avatar?: string;
+  ready: boolean;
+  online: boolean;
+}
+
+export interface AngelView {
+  code: string;
+  host: string;
+  you: string;
+  players: AngelPlayer[];
+  minPlayers: number;
+  maxPlayers: number;
+  maxWish: number;
+  wish: string;
+  drawn: boolean;
+  /** Whose wish the viewer received, after the draw. */
+  king: { username: string; avatar?: string; wish: string } | null;
+  expiresAt: number;
+  serverNow: number;
+}
+
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
     super(message);
@@ -169,13 +194,17 @@ export const api = {
   login: (username: string, password: string) =>
     request<{ username: string }>('POST', '/login', { username, password: md5LegacyStringHex(password) }),
   logout: () => request<{ ok: true }>('POST', '/logout', {}),
-  createRoom: () => request<{ code: string }>('POST', '/dixit/rooms'),
-  room: (code: string) => request<RoomView>('GET', `/dixit/rooms/${code}`),
-  action: (code: string, action: string, body: Record<string, unknown> = {}) =>
-    request<{ ok: true }>('POST', `/dixit/rooms/${code}/${action}`, body),
+  createRoom: (game: GameId) => request<{ code: string }>('POST', `/${game}/rooms`),
+  room: <V>(game: GameId, code: string) => request<V>('GET', `/${game}/rooms/${code}`),
+  action: (game: GameId, code: string, action: string, body: Record<string, unknown> = {}) =>
+    request<{ ok: true }>('POST', `/${game}/rooms/${code}/${action}`, body),
 };
 
-export function roomSocketUrl(code: string) {
+export function wishesFileUrl(code: string) {
+  return `/games/api/angel/rooms/${code}/wishes.csv`;
+}
+
+export function roomSocketUrl(game: GameId, code: string) {
   const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
-  return `${scheme}://${window.location.host}/games/ws/dixit/${code}`;
+  return `${scheme}://${window.location.host}/games/ws/${game}/${code}`;
 }

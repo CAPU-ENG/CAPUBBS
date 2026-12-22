@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { GameId } from './api';
 
 const CHANGE = 'games:navigate';
 const IOS_WECHAT = /MicroMessenger/i.test(navigator.userAgent) && /iPhone|iPad|iPod/i.test(navigator.userAgent);
@@ -35,18 +36,21 @@ export type Route =
   | { name: 'home' }
   | { name: 'dixit' }
   | { name: 'dixitRoom'; code: string }
+  | { name: 'angel' }
+  | { name: 'angelRoom'; code: string }
   | { name: 'notFound' };
 
 export function matchRoute(path: string): Route {
   const clean = path.replace(/\/+$/, '');
   if (clean === '/games' || clean === '') return { name: 'home' };
   if (clean === '/games/dixit') return { name: 'dixit' };
+  if (clean === '/games/angel') return { name: 'angel' };
   // Chat apps sometimes glue the words after a link onto it; read the code only.
-  const room = /^\/games\/dixit\/room\/([0-9a-z]+)/i.exec(clean);
-  if (room) return { name: 'dixitRoom', code: room[1] };
+  const room = /^\/games\/(dixit|angel)\/room\/([0-9a-z]+)/i.exec(clean);
+  if (room) return { name: room[1].toLowerCase() === 'angel' ? 'angelRoom' : 'dixitRoom', code: room[2] };
   return { name: 'notFound' };
 }
 
-export function roomPath(code: string) {
-  return `/games/dixit/room/${code}`;
+export function roomPath(game: GameId, code: string) {
+  return `/games/${game}/room/${code}`;
 }
