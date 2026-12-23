@@ -834,10 +834,11 @@ button.seat-circle:active { background: var(--brand-soft); }
 
 /* Tells the storyteller it is their turn: three rows of two characters in the
    middle of the table that fade by themselves and never take a tap. */
+/* Behind everything on the table: .table-area is its own stacking context. */
 .story-cue {
   position: absolute;
   inset: 0;
-  z-index: 30;
+  z-index: -1;
   display: flex;
   flex-direction: column;
   align-items: center;
