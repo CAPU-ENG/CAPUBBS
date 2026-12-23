@@ -65,6 +65,8 @@ type SeatView struct {
 	Online    bool   `json:"online"`
 	Submitted bool   `json:"submitted"`
 	Voted     bool   `json:"voted"`
+	// EncoreVoted says that a listener answered, never what.
+	EncoreVoted bool `json:"encoreVoted,omitempty"`
 }
 
 type TableView struct {
@@ -83,11 +85,13 @@ type TurnView struct {
 	Outcome     string      `json:"outcome"`
 	Deltas      []int       `json:"deltas"`
 	Table       []TableView `json:"table"`
+	Encore      string      `json:"encore,omitempty"`
 }
 
 type MatchView struct {
 	TurnIndex        int         `json:"turnIndex"`
 	TotalTurns       int         `json:"totalTurns"`
+	LastTurn         bool        `json:"lastTurn"`
 	Round            int         `json:"round"`
 	TotalRounds      int         `json:"totalRounds"`
 	Phase            dixit.Phase `json:"phase"`
@@ -189,6 +193,7 @@ func (r *Room) matchView(seat int) *MatchView {
 	mv := &MatchView{
 		TurnIndex:        g.TurnIndex,
 		TotalTurns:       g.TotalTurns,
+		LastTurn:         g.LastTurn(),
 		Round:            min(g.Round(), g.Settings.Rounds),
 		TotalRounds:      g.Settings.Rounds,
 		Phase:            g.Phase,
@@ -219,6 +224,7 @@ func (r *Room) matchView(seat int) *MatchView {
 			_, sv.Submitted = t.Submissions[i]
 			_, sv.Voted = t.Votes[i]
 			sv.Ready = t.Ready[i]
+			_, sv.EncoreVoted = t.EncoreVotes[i]
 		}
 		mv.Seats = append(mv.Seats, sv)
 	}
@@ -238,7 +244,7 @@ func (r *Room) matchView(seat int) *MatchView {
 				mv.MyVotes = vs
 			}
 		}
-		if t.StoryCard != "" && (seat == t.Storyteller || g.Phase == dixit.PhaseReveal) {
+		if t.StoryCard != "" && (seat == t.Storyteller || g.Phase == dixit.PhaseReveal || g.Phase == dixit.PhaseEncore) {
 			c := deck.Card(t.StoryCard)
 			mv.StoryCard = &c
 		}
@@ -247,7 +253,7 @@ func (r *Room) matchView(seat int) *MatchView {
 			for _, tc := range t.Table {
 				mv.Table = append(mv.Table, TableView{Card: deck.Card(tc.Card), Mine: seat >= 0 && tc.Owner == seat})
 			}
-		case dixit.PhaseReveal:
+		case dixit.PhaseReveal, dixit.PhaseEncore:
 			mv.Table = r.revealedTable(t.Table, t.Votes, t.StoryCard)
 			for i := range mv.Table {
 				mv.Table[i].Mine = seat >= 0 && *mv.Table[i].Owner == seat
@@ -257,14 +263,19 @@ func (r *Room) matchView(seat int) *MatchView {
 		}
 	}
 	for _, h := range g.History {
+		round := h.Round
+		if round == 0 {
+			round = h.Index/len(g.Seats) + 1
+		}
 		mv.History = append(mv.History, TurnView{
 			Index:       h.Index,
-			Round:       h.Index/len(g.Seats) + 1,
+			Round:       round,
 			Storyteller: h.Storyteller,
 			Clue:        h.Clue,
 			Outcome:     h.Outcome,
 			Deltas:      h.Deltas,
 			Table:       r.revealedTable(h.Table, h.Votes, h.StoryCard),
+			Encore:      h.Encore,
 		})
 	}
 	return mv

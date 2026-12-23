@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { Card, MatchView, RoomView, SlotView, TableView } from '../../api';
+import { isRevealed, type Card, type MatchView, type RoomView, type SlotView, type TableView } from '../../api';
 import CardPeek from '../../components/CardPeek';
 import SeatSpot from '../../components/SeatSpot';
 import TableLayout, { useTableFit } from '../../components/TableCards';
@@ -18,7 +18,7 @@ interface Props {
   onPick: (slot: SlotView) => void;
 }
 
-const phaseText: Record<string, string> = { story: '说书', submit: '仿写', vote: '提名', reveal: '揭晓' };
+const phaseText: Record<string, string> = { story: '说书', submit: '仿写', vote: '提名', reveal: '揭晓', encore: '加戏' };
 
 export default function RoomMatch({ view, match, run, busy, clockOffset, onPick }: Props) {
   const seat = view.you.seat;
@@ -53,12 +53,14 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
       ? Math.max(0, Math.ceil((match.deadline - now) / 1000))
       : 0;
 
+  const revealed = isRevealed(match);
   const playing = isPlayer && !match.paused && !match.seats[seat].left;
   const needCards = match.phase === 'story' ? 1 : match.cardsPerListener;
   const canStage =
     playing &&
     ((match.phase === 'story' && isStoryteller) ||
       (match.phase === 'submit' && !isStoryteller && match.mySubmission.length === 0));
+  const canAnswer = playing && match.phase === 'encore' && !isStoryteller && !match.seats[seat].encoreVoted;
   const canVote = playing && match.phase === 'vote' && !isStoryteller && match.myVotes.length === 0;
 
   const hand = match.hand.filter((card) => !staged.includes(card.id));
@@ -124,7 +126,7 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
   const place = (index: number | undefined) =>
     index === undefined || index < 0 ? '' : `${match.seatSlots?.[index] ?? index + 1}`;
   const peekCaption = (() => {
-    if (!tablePeek.peekId || match.phase !== 'reveal') return undefined;
+    if (!tablePeek.peekId || !revealed) return undefined;
     const card = match.table.find((t) => t.card.id === tablePeek.peekId);
     if (!card) return undefined;
     return (
@@ -154,25 +156,29 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
 
   const waiting = useMemo(() => {
     if (match.paused) return '人数不足，已暂停';
+    const lastEncore = match.history[match.history.length - 1]?.encore;
+    const encoreResult = lastEncore ? (lastEncore === 'approved' ? '加戏通过，' : '加戏未通过，') : '';
     if (!isPlayer) return '观战中';
     switch (match.phase) {
       case 'story':
-        return isStoryteller ? '' : `等待 ${storyteller.username} 说书`;
+        return isStoryteller ? '' : `${encoreResult}等待 ${storyteller.username} 说书`;
       case 'submit':
         return isStoryteller || match.mySubmission.length > 0 ? '等待其他玩家仿写' : '';
       case 'vote':
         return isStoryteller || match.myVotes.length > 0 ? '等待其他玩家提名' : '';
+      case 'encore':
+        return canAnswer ? `${storyteller.username} 想加戏，是否同意？` : '等待其他玩家表决';
       default:
         return '';
     }
-  }, [match, isPlayer, isStoryteller, storyteller]);
+  }, [match, isPlayer, isStoryteller, storyteller, canAnswer]);
 
   // Face-down cards appear in the middle as players commit, then flip over.
   const playedCount = match.seats.reduce(
     (n, s, i) => n + (i === match.storyteller ? (match.clue ? 1 : 0) : s.submitted ? match.cardsPerListener : 0),
     0,
   );
-  const showTable = match.phase === 'vote' || match.phase === 'reveal';
+  const showTable = match.phase === 'vote' || revealed;
   // Before the reveal the table shows face-down cards plus your own cards
   // waiting to be confirmed, all at the same size.
   type Slot = { kind: 'back'; key: number } | { kind: 'pending'; card: Card };
@@ -198,12 +204,9 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
             <span className={`phase-time${secondsLeft <= 10 && !match.paused ? ' urgent' : ''}`}>{secondsLeft} 秒</span>
           )}
         </span>
-        <span className="phase-side end">第 {Math.min(match.turnIndex + 1, match.totalTurns)}/{match.totalTurns} 回合</span>
+        <span className="phase-side end">第 {match.turnIndex + 1}/{match.totalTurns} 回合</span>
       </section>
 
-      {/* On a short screen every player must stay visible: seats squeeze
-          together and the storyteller marker, which needs room, is left out. */}
-      {!compact && <TellerDrop host={scrollRef} slot={tellerSlot} tick={phaseKey} />}
       <div className={`board-scroll${compact ? ' compact' : ''}`} ref={scrollRef}>
       <section className="board">
         <div className="seat-column">
@@ -216,7 +219,7 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
         <div className={`table-area${drag?.over ? ' drop' : ''}`} ref={tableRef}>
           <div className={`clue-plate${match.clue ? '' : ' empty'}`}>
             <p className="clue-words" ref={clueRef} style={peekCard && match.clue ? { visibility: 'hidden' } : undefined}>{match.clue ? `「${match.clue}」` : '正在构思描述'}</p>
-            {match.phase === 'reveal' && match.outcome && outcomeText[match.outcome] && (
+            {revealed && match.outcome && outcomeText[match.outcome] && (
               <span className={`outcome outcome-${match.outcome}`}>{outcomeText[match.outcome]}</span>
             )}
           </div>
@@ -229,7 +232,6 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
                 render={(card: TableView) => {
                   const selected = votes.includes(card.card.id);
                   const voted = match.myVotes.includes(card.card.id);
-                  const revealed = match.phase === 'reveal';
                   return (
                     <button
                       key={card.card.id}
@@ -265,6 +267,13 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
           {waiting && <p className={`status-line${match.paused ? ' paused' : ''}`}>{waiting}</p>}
           {canStage && stagedCards.length === 0 && <p className="status-line hint">把手牌拖到中间，可以长按查看大图</p>}
           {canVote && <p className="status-line hint">猜出说书人的卡牌，可长按查看大图</p>}
+          {isStoryteller && match.phase === 'story' && !match.paused && (
+            <p className="story-cue" key={match.turnIndex} role="status" aria-label="现在开始说书">
+              <span>现在</span>
+              <span>开始</span>
+              <span>说书</span>
+            </p>
+          )}
         </div>
 
         <div className="seat-column">
@@ -274,6 +283,11 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
         </div>
       </section>
       </div>
+      {/* On a short screen every player must stay visible: seats squeeze
+          together and the storyteller marker, which needs room, is left out.
+          It comes after the board because it measures the board as it mounts. */}
+      {!compact && <TellerDrop host={scrollRef} slot={tellerSlot} tick={phaseKey} />}
+      {(canStage || canVote) && secondsLeft > 0 && secondsLeft <= 10 && <div className="hurry-frame" aria-hidden="true" />}
 
       {/* Always present at a fixed height, so the board above never resizes. */}
       <div className="match-action">
@@ -293,9 +307,18 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
             {match.maxVotes > 1 && <span className="sel-count">{votes.length}/{match.maxVotes}</span>}
           </button>
         )}
+        {match.phase === 'reveal' && !match.paused && isStoryteller && view.settings.encore && !iAmReady && (
+          <button className="btn" disabled={busy} onClick={() => void run('encore')}>加戏</button>
+        )}
+        {canAnswer && (
+          <>
+            <button className="btn" disabled={busy} onClick={() => void run('encorevote', { agree: false })}>不同意</button>
+            <button className="btn primary" disabled={busy} onClick={() => void run('encorevote', { agree: true })}>同意</button>
+          </>
+        )}
         {match.phase === 'reveal' && !match.paused && isPlayer && (
           <button className="btn primary" disabled={busy || iAmReady} onClick={() => void run('next')}>
-            {iAmReady ? '等待其他玩家' : match.turnIndex + 1 >= match.totalTurns ? '查看结果' : '下一回合'}
+            {iAmReady ? '等待其他玩家' : match.lastTurn ? '查看结果' : '下一回合'}
             <span className="sel-count">{readyCount}/{activeCount}</span>
           </button>
         )}

@@ -207,6 +207,35 @@ func (r *Room) leave(user string) error {
 	if i < 0 || r.Members[i].Bot {
 		return errNotIn
 	}
+	r.drop(i, "left")
+	// Bots never hold a room open on their own.
+	if r.humanCount() == 0 {
+		r.dissolve("empty")
+		return nil
+	}
+	if r.Host == user {
+		r.Host = r.nextHost()
+	}
+	return nil
+}
+
+// kick lets the host take another player out. As with leaving, a match keeps
+// their seat, so they can come back with the room code.
+func (r *Room) kick(user, target string) error {
+	if r.Host != user {
+		return errNotHost
+	}
+	i := r.member(target)
+	if i < 0 || target == user || r.Members[i].Bot {
+		return errf(http.StatusBadRequest, "只能移出房间内的其他玩家")
+	}
+	r.drop(i, "removed")
+	return nil
+}
+
+// drop takes a member out of the room and tells their connections why.
+func (r *Room) drop(i int, reason string) {
+	user := r.Members[i].Username
 	r.Members = append(r.Members[:i], r.Members[i+1:]...)
 	if r.Status == StatusLobby {
 		r.freeSlot(user)
@@ -217,16 +246,7 @@ func (r *Room) leave(user string) error {
 		}
 	}
 	r.mgr.reg.Release(user, r.Code)
-	r.closeSubs(user, "left")
-	// Bots never hold a room open on their own.
-	if r.humanCount() == 0 {
-		r.dissolve("empty")
-		return nil
-	}
-	if r.Host == user {
-		r.Host = r.nextHost()
-	}
-	return nil
+	r.closeSubs(user, reason)
 }
 
 func (r *Room) nextHost() string {
@@ -321,6 +341,8 @@ func (r *Room) phaseDuration(p dixit.Phase) time.Duration {
 		return time.Duration(s.VoteSeconds) * time.Second
 	case dixit.PhaseReveal:
 		return time.Duration(s.RevealSeconds) * time.Second
+	case dixit.PhaseEncore:
+		return dixit.EncoreSeconds * time.Second
 	}
 	return 0
 }
@@ -354,6 +376,8 @@ func (r *Room) settle() {
 		switch {
 		case g.Phase == dixit.PhaseReveal && g.AllReady():
 			g.NextTurn(r.rng)
+		case g.EncoreComplete():
+			g.ResolveEncore(r.rng)
 		case g.SkipAbsentStoryteller():
 		case g.SubmitComplete():
 			g.StartVoting(r.rng)
@@ -428,6 +452,8 @@ func (r *Room) onTimeout(gen int) {
 		g.VoteTimeout(r.rng)
 	case dixit.PhaseReveal:
 		g.NextTurn(r.rng)
+	case dixit.PhaseEncore:
+		g.ResolveEncore(r.rng)
 	}
 	r.settle()
 	r.noteActivity("")

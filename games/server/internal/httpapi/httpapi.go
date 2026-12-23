@@ -304,6 +304,7 @@ type actionBody struct {
 	Card     string          `json:"card"`
 	Cards    []string        `json:"cards"`
 	Clue     string          `json:"clue"`
+	Agree    *bool           `json:"agree"`
 	Settings *dixit.Settings `json:"settings"`
 }
 
@@ -327,6 +328,8 @@ func (s *Server) roomAction(w http.ResponseWriter, r *http.Request, user string)
 		err = m.Dissolve(user, code)
 	case "transfer":
 		err = m.Transfer(user, code, body.To)
+	case "kick":
+		err = m.Kick(user, code, body.To)
 	case "settings":
 		if body.Settings == nil {
 			writeError(w, http.StatusBadRequest, "缺少设置")
@@ -353,6 +356,14 @@ func (s *Server) roomAction(w http.ResponseWriter, r *http.Request, user string)
 		err = m.Vote(user, code, body.Cards)
 	case "next":
 		err = m.Next(user, code)
+	case "encore":
+		err = m.Encore(user, code)
+	case "encorevote":
+		if body.Agree == nil {
+			writeError(w, http.StatusBadRequest, "缺少表决")
+			return
+		}
+		err = m.VoteEncore(user, code, *body.Agree)
 	case "reset":
 		err = m.Reset(user, code)
 	default:

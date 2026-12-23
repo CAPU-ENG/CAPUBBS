@@ -1,0 +1,163 @@
+package rooms
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"capubbs/games/internal/cards"
+	"capubbs/games/internal/dixit"
+	"capubbs/games/internal/platform"
+	"capubbs/games/internal/store"
+)
+
+// revealRoom starts a match with encores on and plays to the first reveal. It
+// returns the storyteller and the listeners.
+func revealRoom(t *testing.T, n int) (m *Manager, st *memStore, code, teller string, listeners []string) {
+	t.Helper()
+	m, st, code, users := setupRoom(t, n)
+	s := dixit.DefaultSettings()
+	s.Encore = true
+	must(t, m.UpdateSettings(users[0], code, s))
+	must(t, m.Start(users[0], code))
+	r := roomOf(m, code)
+	r.mu.Lock()
+	seat := r.Game.Turn.Storyteller
+	teller = r.Game.Seats[seat].Username
+	card := r.Game.Seats[seat].Hand[0]
+	r.mu.Unlock()
+	must(t, m.Story(teller, code, card, "线索"))
+	r.mu.Lock()
+	r.Game.SubmitTimeout(r.rng)
+	r.Game.VoteTimeout(r.rng)
+	r.settle()
+	r.mu.Unlock()
+	for _, u := range users {
+		if u != teller {
+			listeners = append(listeners, u)
+		}
+	}
+	return m, st, code, teller, listeners
+}
+
+func matchOf(t *testing.T, m *Manager, user, code string) *MatchView {
+	t.Helper()
+	v, err := m.View(user, code)
+	must(t, err)
+	return v.Match
+}
+
+func TestEncoreThroughTheRoom(t *testing.T) {
+	m, st, code, teller, listeners := revealRoom(t, 4)
+	if m.Encore(listeners[0], code) == nil {
+		t.Fatal("listener asked for an encore")
+	}
+	must(t, m.Encore(teller, code))
+	mv := matchOf(t, m, listeners[0], code)
+	if mv.Phase != dixit.PhaseEncore || mv.Deadline == 0 || len(mv.Table) != 4 || mv.Table[0].Owner == nil {
+		t.Fatalf("encore vote hides the reveal: %+v", mv)
+	}
+	must(t, m.VoteEncore(listeners[0], code, false))
+	// Others learn that somebody answered, not what.
+	v, _ := m.View(listeners[1], code)
+	b, _ := json.Marshal(v)
+	if !strings.Contains(string(b), `"encoreVoted":true`) || strings.Contains(string(b), "encoreVotes") {
+		t.Fatalf("%s", b)
+	}
+
+	// The vote survives a restart.
+	m2 := NewManager(platform.NewRegistry(), cards.Placeholder(120, "/p/"), fakeAvatars{}, st, time.Hour, false, t.Logf)
+	st.mu.Lock()
+	saved := st.rooms[code]
+	st.mu.Unlock()
+	m2.Restore([]store.RoomRow{{Code: code, Game: GameID, State: saved}})
+	m.Stop()
+	if m2.VoteEncore(listeners[0], code, true) == nil {
+		t.Fatal("voted twice across a restart")
+	}
+	must(t, m2.VoteEncore(listeners[1], code, true))
+	must(t, m2.VoteEncore(listeners[2], code, true))
+	mv = matchOf(t, m2, teller, code)
+	if mv.Phase != dixit.PhaseStory || mv.TurnIndex != 1 || mv.History[0].Encore != dixit.EncoreRejected || mv.Seats[mv.Storyteller].Username == teller {
+		t.Fatalf("after a refusal: %+v", mv)
+	}
+	m2.Stop()
+}
+
+func TestGrantedEncoreKeepsTheTotal(t *testing.T) {
+	m, _, code, teller, listeners := revealRoom(t, 3)
+	must(t, m.Encore(teller, code))
+	for _, u := range listeners {
+		must(t, m.VoteEncore(u, code, true))
+	}
+	mv := matchOf(t, m, teller, code)
+	if mv.Seats[mv.Storyteller].Username != teller || mv.TurnIndex != 1 || mv.TotalTurns != 3 || mv.Round != 1 || mv.LastTurn {
+		t.Fatalf("%+v", mv)
+	}
+	m.Stop()
+}
+
+func TestEncoreTimesOutAsRefusal(t *testing.T) {
+	m, _, code, teller, listeners := revealRoom(t, 3)
+	must(t, m.Encore(teller, code))
+	must(t, m.VoteEncore(listeners[0], code, true))
+	r := roomOf(m, code)
+	r.mu.Lock()
+	gen := r.timerGen
+	r.mu.Unlock()
+	r.onTimeout(gen)
+	if mv := matchOf(t, m, teller, code); mv.Phase != dixit.PhaseStory || mv.History[0].Encore != dixit.EncoreRejected {
+		t.Fatalf("%+v", mv)
+	}
+	m.Stop()
+}
+
+func TestKick(t *testing.T) {
+	m, _, code, users := setupRoom(t, 5)
+	if m.Kick(users[1], code, users[2]) == nil {
+		t.Fatal("kicked by a guest")
+	}
+	if m.Kick(users[0], code, users[0]) == nil || m.Kick(users[0], code, "stranger") == nil {
+		t.Fatal("kicked themselves or a stranger")
+	}
+	sub, err := m.Subscribe(users[4], code)
+	must(t, err)
+	must(t, m.Kick(users[0], code, users[4]))
+	if msg := string(<-sub.C); !strings.Contains(msg, "removed") {
+		t.Fatal(msg)
+	}
+	if currentRoom(m, users[4]) != "" {
+		t.Fatal("still bound to the room")
+	}
+	r := roomOf(m, code)
+	r.mu.Lock()
+	if len(r.seatedPlayers()) != 4 {
+		t.Fatal("place not freed in the lobby")
+	}
+	r.mu.Unlock()
+
+	// In a match the seat and score wait; a kicked storyteller loses the turn.
+	must(t, m.Start(users[0], code))
+	r.mu.Lock()
+	for r.Game.Seats[r.Game.Turn.Storyteller].Username == users[0] {
+		r.Game.StoryTimeout()
+	}
+	r.settle()
+	turn := r.Game.TurnIndex
+	target := r.Game.Seats[r.Game.Turn.Storyteller].Username
+	r.mu.Unlock()
+	must(t, m.Kick(users[0], code, target))
+	mv := matchOf(t, m, users[0], code)
+	if mv.TurnIndex <= turn || mv.Paused {
+		t.Fatalf("turn %d paused %v", mv.TurnIndex, mv.Paused)
+	}
+	if _, err := m.View(target, code); err == nil {
+		t.Fatal("kicked player still sees the room")
+	}
+	must(t, m.Join(target, code))
+	if v, _ := m.View(target, code); v.You.Role != RolePlayer || v.You.Seat < 0 {
+		t.Fatalf("%+v", v.You)
+	}
+	m.Stop()
+}

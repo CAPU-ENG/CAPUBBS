@@ -18,6 +18,7 @@ const (
 	PhaseSubmit   Phase = "submit"
 	PhaseVote     Phase = "vote"
 	PhaseReveal   Phase = "reveal"
+	PhaseEncore   Phase = "encore" // listeners vote on another turn for the storyteller
 	PhaseFinished Phase = "finished"
 )
 
@@ -33,6 +34,7 @@ var (
 	ErrClueRequired = errors.New("请填写描述")
 	ErrClueTooLong  = fmt.Errorf("描述不能超过 %d 个字", MaxClueRunes)
 	ErrSeatLeft     = errors.New("你已退出本局")
+	ErrEncoreOff    = errors.New("本局未开启加戏")
 )
 
 type Seat struct {
@@ -60,9 +62,12 @@ type Turn struct {
 	// AutoPlayed lists seats whose action the server made on timeout.
 	AutoPlayed []int `json:"autoPlayed"`
 	// Ready marks the seats that have asked to move on from the reveal.
-	Ready   map[int]bool `json:"ready"`
-	Deltas  []int        `json:"deltas,omitempty"`
-	Outcome string       `json:"outcome,omitempty"`
+	Ready map[int]bool `json:"ready"`
+	// EncoreVotes holds each listener's answer to an encore request.
+	EncoreVotes map[int]bool `json:"encoreVotes,omitempty"`
+
+	Deltas  []int  `json:"deltas,omitempty"`
+	Outcome string `json:"outcome,omitempty"`
 }
 
 // Turn outcomes.
@@ -71,6 +76,12 @@ const (
 	OutcomeAll     = "all"     // every listener found it
 	OutcomePartial = "partial" // some did
 	OutcomeSkipped = "skipped" // storyteller absent or timed out
+)
+
+// Encore vote results.
+const (
+	EncoreApproved = "approved"
+	EncoreRejected = "rejected"
 )
 
 // TurnRecord is the review log of a finished turn.
@@ -83,16 +94,24 @@ type TurnRecord struct {
 	Votes       map[int][]string `json:"votes"`
 	Deltas      []int            `json:"deltas"`
 	Outcome     string           `json:"outcome"`
+	// Round is 0 in records saved before encores existed.
+	Round int `json:"round,omitempty"`
+	// Encore is the result of the encore vote, "" when none was held.
+	Encore string `json:"encore,omitempty"`
 }
 
 type Game struct {
-	Settings   Settings     `json:"settings"`
-	Seats      []Seat       `json:"seats"`
-	Draw       []string     `json:"draw"`
-	Discard    []string     `json:"discard"`
-	StartSeat  int          `json:"startSeat"`
-	TurnIndex  int          `json:"turnIndex"`
-	TotalTurns int          `json:"totalTurns"`
+	Settings  Settings `json:"settings"`
+	Seats     []Seat   `json:"seats"`
+	Draw      []string `json:"draw"`
+	Discard   []string `json:"discard"`
+	StartSeat int      `json:"startSeat"`
+	// TurnIndex counts every turn played, encores included; TotalTurns is the
+	// planned number and never grows.
+	TurnIndex  int `json:"turnIndex"`
+	TotalTurns int `json:"totalTurns"`
+	// ExtraTurns is how many encores have been granted.
+	ExtraTurns int          `json:"extraTurns,omitempty"`
 	Phase      Phase        `json:"phase"`
 	Turn       *Turn        `json:"turn"`
 	History    []TurnRecord `json:"history"`
@@ -150,10 +169,17 @@ func (g *Game) ActiveCount() int {
 	return n
 }
 
-func (g *Game) Round() int { return g.TurnIndex/len(g.Seats) + 1 }
+// slot is the current turn's place in the planned order. An encore shares the
+// slot of the turn it follows, so it lengthens that round only.
+func (g *Game) slot() int { return g.TurnIndex - g.ExtraTurns }
 
-func (g *Game) StorytellerFor(turnIndex int) int {
-	return (g.StartSeat + turnIndex) % len(g.Seats)
+func (g *Game) Round() int { return g.slot()/len(g.Seats) + 1 }
+
+// LastTurn reports whether the match ends after this turn, encores aside.
+func (g *Game) LastTurn() bool { return g.slot()+1 >= g.TotalTurns }
+
+func (g *Game) StorytellerFor(slot int) int {
+	return (g.StartSeat + slot) % len(g.Seats)
 }
 
 func (g *Game) CardsPerListener() int { return g.Settings.CardsPerListener(len(g.Seats)) }
@@ -165,14 +191,14 @@ func (g *Game) IsListener(seat int) bool {
 }
 
 func (g *Game) beginTurn() {
-	if g.TurnIndex >= g.TotalTurns {
+	if g.slot() >= g.TotalTurns {
 		g.Phase = PhaseFinished
 		g.Turn = nil
 		return
 	}
 	g.Phase = PhaseStory
 	g.Turn = &Turn{
-		Storyteller: g.StorytellerFor(g.TurnIndex),
+		Storyteller: g.StorytellerFor(g.slot()),
 		Submissions: map[int][]string{},
 		Votes:       map[int][]string{},
 		AutoPlayed:  []int{},
@@ -209,6 +235,7 @@ func (g *Game) skipTurn() {
 		Votes:       map[int][]string{},
 		Deltas:      make([]int, len(g.Seats)),
 		Outcome:     OutcomeSkipped,
+		Round:       g.Round(),
 	})
 	g.TurnIndex++
 	g.beginTurn()
@@ -458,6 +485,7 @@ func (g *Game) Score() {
 		Votes:       t.Votes,
 		Deltas:      slices.Clone(t.Deltas),
 		Outcome:     t.Outcome,
+		Round:       g.Round(),
 	})
 	g.Phase = PhaseReveal
 }
@@ -588,6 +616,12 @@ func (g *Game) NextTurn(rng *rand.Rand) {
 	if g.Phase != PhaseReveal {
 		return
 	}
+	g.advance(false, rng)
+}
+
+// advance clears the table and begins the next turn, which is an encore of
+// the same storyteller when one was granted.
+func (g *Game) advance(encore bool, rng *rand.Rand) {
 	for _, tc := range g.Turn.Table {
 		g.Discard = append(g.Discard, tc.Card)
 	}
@@ -595,7 +629,88 @@ func (g *Game) NextTurn(rng *rand.Rand) {
 		g.refill(i, rng)
 	}
 	g.TurnIndex++
+	if encore {
+		g.ExtraTurns++
+	}
 	g.beginTurn()
+}
+
+// RequestEncore is the storyteller asking, during the reveal, to tell again.
+func (g *Game) RequestEncore(seat int) error {
+	if !g.Settings.Encore {
+		return ErrEncoreOff
+	}
+	if g.Phase != PhaseReveal {
+		return ErrWrongPhase
+	}
+	if seat != g.Turn.Storyteller {
+		return ErrNotYourTurn
+	}
+	if g.Seats[seat].Left {
+		return ErrSeatLeft
+	}
+	g.Turn.EncoreVotes = map[int]bool{}
+	g.Phase = PhaseEncore
+	return nil
+}
+
+// VoteEncore is a listener answering an encore request.
+func (g *Game) VoteEncore(seat int, agree bool) error {
+	if g.Phase != PhaseEncore {
+		return ErrWrongPhase
+	}
+	if seat == g.Turn.Storyteller {
+		return ErrNotYourTurn
+	}
+	if g.Seats[seat].Left {
+		return ErrSeatLeft
+	}
+	if _, done := g.Turn.EncoreVotes[seat]; done {
+		return ErrAlreadyDone
+	}
+	if g.Turn.EncoreVotes == nil { // an empty map is not saved
+		g.Turn.EncoreVotes = map[int]bool{}
+	}
+	g.Turn.EncoreVotes[seat] = agree
+	return nil
+}
+
+// EncoreComplete reports whether every present listener has answered, or the
+// storyteller has gone. One refusal does not cut the others short: they may
+// still be looking at the table.
+func (g *Game) EncoreComplete() bool {
+	if g.Phase != PhaseEncore {
+		return false
+	}
+	if g.Seats[g.Turn.Storyteller].Left {
+		return true
+	}
+	for i := range g.Seats {
+		if _, done := g.Turn.EncoreVotes[i]; g.IsListener(i) && !done {
+			return false
+		}
+	}
+	return true
+}
+
+// ResolveEncore ends the vote and begins the next turn. The encore needs a yes
+// from every present listener, so a missing answer counts as a no.
+func (g *Game) ResolveEncore(rng *rand.Rand) {
+	if g.Phase != PhaseEncore {
+		return
+	}
+	approved := !g.Seats[g.Turn.Storyteller].Left
+	for i := range g.Seats {
+		if g.IsListener(i) && !g.Turn.EncoreVotes[i] {
+			approved = false
+		}
+	}
+	result := EncoreRejected
+	if approved {
+		result = EncoreApproved
+	}
+	g.History[len(g.History)-1].Encore = result
+	g.advance(approved, rng)
 }
 
 // SetLeft marks a seat as away or back. A storyteller who leaves before the

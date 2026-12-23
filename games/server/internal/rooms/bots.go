@@ -121,6 +121,12 @@ func (r *Room) botsPending() bool {
 				return true
 			}
 		}
+	case dixit.PhaseEncore:
+		for i := range g.Seats {
+			if _, done := g.Turn.EncoreVotes[i]; g.IsListener(i) && !done && r.seatIsBot(i) {
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -198,6 +204,12 @@ func (r *Room) playBots(gen int) {
 		for i, s := range g.Seats {
 			if !s.Left && r.seatIsBot(i) {
 				_ = g.ReadyNext(i)
+			}
+		}
+	case dixit.PhaseEncore:
+		for i := range g.Seats {
+			if r.seatIsBot(i) {
+				_ = g.VoteEncore(i, true)
 			}
 		}
 	}

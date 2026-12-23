@@ -1,4 +1,4 @@
-import type { MatchView, SlotView } from '../api';
+import { isRevealed, type MatchView, type SlotView } from '../api';
 import Avatar from './Avatar';
 
 interface Props {
@@ -20,7 +20,7 @@ export default function RankingSheet({ match, slots, onClose }: Props) {
         <ol className="standings">
           {match.standings.map((s) => {
             const slot = slotOf(s.username);
-            const delta = match.phase === 'reveal' ? match.deltas?.[s.seat] ?? 0 : 0;
+            const delta = isRevealed(match) ? match.deltas?.[s.seat] ?? 0 : 0;
             return (
               <li key={s.username} className={`standing rank-${s.rank}${slot?.you ? ' me' : ''}`}>
                 <span className="rank">{s.rank}</span>

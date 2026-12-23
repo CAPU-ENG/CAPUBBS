@@ -378,3 +378,181 @@ func TestRevealNeedsEveryone(t *testing.T) {
 		t.Fatal("ready not cleared")
 	}
 }
+
+// toReveal plays the current turn up to its reveal.
+func toReveal(t *testing.T, g *Game, rng *rand.Rand) {
+	t.Helper()
+	st := g.Turn.Storyteller
+	if err := g.Story(st, g.Seats[st].Hand[0], "x"); err != nil {
+		t.Fatal(err)
+	}
+	g.SubmitTimeout(rng)
+	g.VoteTimeout(rng)
+	if g.Phase != PhaseReveal {
+		t.Fatalf("phase %s", g.Phase)
+	}
+}
+
+func encoreGame(t *testing.T, n int, rng *rand.Rand) *Game {
+	t.Helper()
+	s := DefaultSettings()
+	s.Encore = true
+	s.Rounds = 2
+	g, err := New(players(n), s, deck(60), rng)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return g
+}
+
+// voteEncore asks for an encore and has every listener answer.
+func voteEncore(t *testing.T, g *Game, rng *rand.Rand, answer func(seat int) bool) {
+	t.Helper()
+	if err := g.RequestEncore(g.Turn.Storyteller); err != nil {
+		t.Fatal(err)
+	}
+	for i := range g.Seats {
+		if g.IsListener(i) {
+			if g.EncoreComplete() {
+				t.Fatal("vote closed early")
+			}
+			if err := g.VoteEncore(i, answer(i)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if !g.EncoreComplete() {
+		t.Fatal("vote not complete")
+	}
+	g.ResolveEncore(rng)
+}
+
+func yes(int) bool { return true }
+
+func TestEncoreLengthensItsRound(t *testing.T) {
+	rng := testRng()
+	g := encoreGame(t, 3, rng)
+	start := g.StartSeat
+	// Encores on the last turn of round one (twice) and on the final turn.
+	encoreAt := map[int]bool{2: true, 3: true, 7: true}
+	var tellers, rounds []int
+	for g.Phase != PhaseFinished {
+		turn := g.TurnIndex
+		tellers = append(tellers, (g.Turn.Storyteller-start+3)%3)
+		rounds = append(rounds, g.Round())
+		toReveal(t, g, rng)
+		if encoreAt[turn] {
+			voteEncore(t, g, rng, yes)
+		} else {
+			g.NextTurn(rng)
+		}
+		if g.TurnIndex != turn+1 || g.TotalTurns != 6 {
+			t.Fatalf("turn %d of %d", g.TurnIndex, g.TotalTurns)
+		}
+		for _, s := range g.Seats {
+			if g.Phase != PhaseFinished && len(s.Hand) != 6 {
+				t.Fatalf("hand %d", len(s.Hand))
+			}
+		}
+	}
+	if want := []int{0, 1, 2, 2, 2, 0, 1, 2, 2}; !slices.Equal(tellers, want) {
+		t.Fatalf("storytellers %v want %v", tellers, want)
+	}
+	if want := []int{1, 1, 1, 1, 1, 2, 2, 2, 2}; !slices.Equal(rounds, want) {
+		t.Fatalf("rounds %v want %v", rounds, want)
+	}
+	for i, h := range g.History {
+		if h.Index != i || h.Round != rounds[i] || (h.Encore == EncoreApproved) != encoreAt[i] {
+			t.Fatalf("record %d: %+v", i, h)
+		}
+	}
+}
+
+func TestEncoreNeedsEveryListener(t *testing.T) {
+	rng := testRng()
+	refused := func(g *Game, teller int) {
+		t.Helper()
+		if g.Phase != PhaseStory || g.Turn.Storyteller != (teller+1)%4 || g.ExtraTurns != 0 || g.History[0].Encore != EncoreRejected {
+			t.Fatalf("phase %s storyteller %d after %d, extra %d", g.Phase, g.Turn.Storyteller, teller, g.ExtraTurns)
+		}
+	}
+
+	g := encoreGame(t, 4, rng)
+	st := g.Turn.Storyteller
+	toReveal(t, g, rng)
+	voteEncore(t, g, rng, func(seat int) bool { return seat != (st+2)%4 })
+	refused(g, st)
+
+	// A missing answer is a no.
+	g = encoreGame(t, 4, rng)
+	st = g.Turn.Storyteller
+	toReveal(t, g, rng)
+	if err := g.RequestEncore(st); err != nil {
+		t.Fatal(err)
+	}
+	_ = g.VoteEncore((st+1)%4, true)
+	g.ResolveEncore(rng)
+	refused(g, st)
+
+	// So is a storyteller who walks out.
+	g = encoreGame(t, 4, rng)
+	st = g.Turn.Storyteller
+	toReveal(t, g, rng)
+	_ = g.RequestEncore(st)
+	g.SetLeft(st, true)
+	if !g.EncoreComplete() {
+		t.Fatal("still voting on an absent storyteller")
+	}
+	g.ResolveEncore(rng)
+	refused(g, st)
+
+	// An absent listener is not asked.
+	g = encoreGame(t, 4, rng)
+	st = g.Turn.Storyteller
+	toReveal(t, g, rng)
+	g.SetLeft((st+1)%4, true)
+	voteEncore(t, g, rng, yes)
+	if g.Turn.Storyteller != st || g.ExtraTurns != 1 {
+		t.Fatal("encore refused because of an absent listener")
+	}
+	// Forfeiting the encore moves on to the next seat present.
+	g.StoryTimeout()
+	if g.Turn.Storyteller != (st+1)%4 {
+		t.Fatalf("storyteller %d after forfeited encore of %d", g.Turn.Storyteller, st)
+	}
+}
+
+func TestEncoreRules(t *testing.T) {
+	rng := testRng()
+	g := encoreGame(t, 4, rng)
+	st := g.Turn.Storyteller
+	other := (st + 1) % 4
+	if err := g.RequestEncore(st); err != ErrWrongPhase {
+		t.Fatalf("before the reveal: %v", err)
+	}
+	toReveal(t, g, rng)
+	if err := g.RequestEncore(other); err != ErrNotYourTurn {
+		t.Fatalf("by a listener: %v", err)
+	}
+	if err := g.VoteEncore(other, true); err != ErrWrongPhase {
+		t.Fatalf("vote before the request: %v", err)
+	}
+	if err := g.RequestEncore(st); err != nil {
+		t.Fatal(err)
+	}
+	g.Turn.EncoreVotes = nil // as restored from a snapshot
+	if err := g.VoteEncore(st, true); err != ErrNotYourTurn {
+		t.Fatalf("storyteller voting: %v", err)
+	}
+	if err := g.VoteEncore(other, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.VoteEncore(other, false); err != ErrAlreadyDone {
+		t.Fatalf("second answer: %v", err)
+	}
+	g.Settings.Encore = false
+	g.Phase = PhaseReveal
+	if err := g.RequestEncore(st); err != ErrEncoreOff {
+		t.Fatalf("with encores off: %v", err)
+	}
+}

@@ -1,4 +1,4 @@
-import type { MatchView, SlotView } from '../api';
+import { isRevealed, type MatchView, type SlotView } from '../api';
 import Avatar from './Avatar';
 
 interface Props {
@@ -39,9 +39,9 @@ export default function SeatSpot({ slot, match, canSit, onSit, onPick }: Props) 
         ? seat.voted
         : match.phase === 'reveal'
           ? Boolean(seat.ready)
-          : false
+          : match.phase === 'encore' && Boolean(seat.encoreVoted)
     : false;
-  const delta = match?.phase === 'reveal' ? match.deltas?.[slot.seat] ?? 0 : 0;
+  const delta = match && isRevealed(match) ? match.deltas?.[slot.seat] ?? 0 : 0;
   const away = seat?.left || (!slot.online && !slot.bot);
 
   return (

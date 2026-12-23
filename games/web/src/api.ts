@@ -2,7 +2,7 @@ import { md5LegacyStringHex } from './md5';
 
 export type Role = 'player' | 'spectator';
 export type RoomStatus = 'lobby' | 'playing' | 'finished';
-export type Phase = 'story' | 'submit' | 'vote' | 'reveal' | 'finished';
+export type Phase = 'story' | 'submit' | 'vote' | 'reveal' | 'encore' | 'finished';
 
 export type GameId = 'dixit' | 'angel';
 
@@ -17,6 +17,7 @@ export interface Settings {
   rounds: number;
   twoCards: boolean;
   doubleVote: boolean;
+  encore: boolean;
   storySeconds: number;
   submitSeconds: number;
   voteSeconds: number;
@@ -38,6 +39,8 @@ export interface SeatView {
   online: boolean;
   submitted: boolean;
   voted: boolean;
+  /** Answered the encore vote; the answer itself stays private. */
+  encoreVoted?: boolean;
 }
 
 export interface TableView {
@@ -56,6 +59,7 @@ export interface TurnView {
   outcome: 'none' | 'all' | 'partial' | 'skipped';
   deltas: number[];
   table: TableView[];
+  encore?: 'approved' | 'rejected';
 }
 
 export interface Standing {
@@ -67,7 +71,9 @@ export interface Standing {
 
 export interface MatchView {
   turnIndex: number;
+  /** Planned turns; encores raise turnIndex past it. */
   totalTurns: number;
+  lastTurn: boolean;
   round: number;
   totalRounds: number;
   phase: Phase;
@@ -90,6 +96,11 @@ export interface MatchView {
   deltas?: number[];
   history: TurnView[];
   standings: Standing[];
+}
+
+/** The table lies open from the reveal through the encore vote that may follow. */
+export function isRevealed(match: MatchView) {
+  return match.phase === 'reveal' || match.phase === 'encore';
 }
 
 export interface SlotView {

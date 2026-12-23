@@ -11,6 +11,9 @@ const (
 	DoubleVoteMinPlayers = 6
 
 	MaxClueRunes = 60
+
+	// EncoreSeconds is how long listeners have to vote on an encore.
+	EncoreSeconds = 30
 )
 
 // Settings are chosen by the host in the lobby and frozen when a match starts.
@@ -25,6 +28,10 @@ type Settings struct {
 	// DoubleVote lets listeners name one or two cards. It needs at least six
 	// players and turns itself on above six unless the host says otherwise.
 	DoubleVote bool `json:"doubleVote"`
+
+	// Encore lets a storyteller ask, after the reveal, to tell once more. Every
+	// listener has to agree.
+	Encore bool `json:"encore"`
 
 	StorySeconds  int `json:"storySeconds"`
 	SubmitSeconds int `json:"submitSeconds"`
@@ -41,7 +48,7 @@ func DefaultSettings() Settings {
 		StorySeconds:  120,
 		SubmitSeconds: 90,
 		VoteSeconds:   60,
-		RevealSeconds: 30,
+		RevealSeconds: 60,
 	}
 }
 

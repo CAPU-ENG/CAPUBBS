@@ -40,6 +40,7 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
   const [rulesOpen, setRulesOpen] = useState(false);
   const [rankingOpen, setRankingOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [target, setTarget] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
 
   useEffect(() => {
@@ -97,19 +98,31 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
       action: () => void run('dissolve'),
     });
 
-  // Your own avatar opens the room menu; as host, another player's avatar
-  // offers the host role. Anything else does nothing.
+  const transfer = (to: string) =>
+    setConfirm({ message: `将房主转让给 ${to}？`, label: '转让', action: () => void run('transfer', { to }) });
+  const kick = (to: string) => {
+    const others = view.match?.seats.filter((s) => !s.left && s.username !== to).length ?? 0;
+    const pauses = view.status === 'playing' && !view.match?.paused && others < view.minPlayers;
+    setConfirm({
+      message: pauses ? `踢出 ${to} 后人数不足，游戏将暂停。确定踢出？` : `确定将 ${to} 踢出房间？`,
+      label: '踢出',
+      danger: true,
+      action: () => void run('kick', { to }),
+    });
+  };
+
+  // Your own avatar opens the room menu; as host, the avatar of another player
+  // still in the room opens theirs. Anything else does nothing.
   const pickSeat = (slot: SlotView) => {
     if (!slot.username) return;
     if (slot.you) {
       setMenuOpen(true);
       return;
     }
-    if (isHost && !slot.bot) {
-      const to = slot.username;
-      setConfirm({ message: `将房主转让给 ${to}？`, label: '转让', action: () => void run('transfer', { to }) });
-    }
+    if (isHost && !slot.bot && view.members.some((m) => m.username === slot.username)) setTarget(slot.username);
   };
+  // The menu goes away by itself if that player leaves or the host changes.
+  const targetHere = isHost && view.members.some((m) => m.username === target);
   const seated = view.you.slot >= 0;
   // In a match the bar takes the colour of the current phase.
   const tone = view.status === 'playing' && view.match ? `tone tone-${view.match.paused ? 'paused' : view.match.phase}` : undefined;
@@ -206,6 +219,32 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
               </button>
             )}
             <button className="sheet-action cancel" onClick={() => setMenuOpen(false)}>取消</button>
+          </section>
+        </div>
+      )}
+      {targetHere && (
+        <div className="overlay sheet-overlay" onClick={() => setTarget('')}>
+          <section className="sheet action-sheet" role="dialog" aria-modal="true" aria-label={target} onClick={(e) => e.stopPropagation()}>
+            <p className="sheet-name">{target}</p>
+            <button
+              className="sheet-action danger"
+              onClick={() => {
+                setTarget('');
+                kick(target);
+              }}
+            >
+              踢出房间
+            </button>
+            <button
+              className="sheet-action"
+              onClick={() => {
+                setTarget('');
+                transfer(target);
+              }}
+            >
+              转让房主
+            </button>
+            <button className="sheet-action cancel" onClick={() => setTarget('')}>取消</button>
           </section>
         </div>
       )}

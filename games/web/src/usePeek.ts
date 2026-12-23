@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPoi
 
 const LONG_PRESS_MS = 300;
 const MOVE_TOLERANCE = 12;
+/** How far up an enlarged card has to be pulled before it is picked up. */
+const LIFT_DISTANCE = 40;
 
 export interface PeekOptions {
   /** Called on a short press that never became a peek or a drag. */
@@ -25,7 +27,8 @@ interface Press {
 /**
  * usePeek gives a row of cards one gesture vocabulary: tap to select,
  * long-press to enlarge, and — while enlarged — slide sideways to walk
- * through the neighbouring cards. The pressed element captures the pointer,
+ * through the neighbouring cards, or up off the row to pick the enlarged one
+ * up and play it without letting go. The pressed element captures the pointer,
  * so the enlarged overlay never steals the gesture.
  */
 export function usePeek(options: PeekOptions = {}) {
@@ -101,9 +104,27 @@ export function usePeek(options: PeekOptions = {}) {
 
       if (current.mode === 'peek') {
         // Walking sideways under a held finger swaps the enlarged card.
-        const id = cardAt(event.clientX, event.clientY);
-        if (id) setPeekId(id);
         event.preventDefault();
+        const rect = elements.current.get(current.id)?.getBoundingClientRect();
+        // Both conditions: a thumb sliding sideways drifts up, and a press near
+        // the top edge leaves the card at once.
+        const lifted = rect && dy < -LIFT_DISTANCE && event.clientY < rect.top + MOVE_TOLERANCE;
+        if (lifted && onDragStart && (!draggable || draggable(current.id))) {
+          // After walking along the row the card sits elsewhere than the first
+          // press; measure from it, so that it follows the finger.
+          current.startX = Math.min(rect.right, Math.max(rect.left, current.startX));
+          current.mode = 'drag';
+          setPeekId(null);
+          setDragId(current.id);
+          onDragStart(current.id);
+          onDragMove?.(event.clientX - current.startX, dy, event.nativeEvent);
+          return;
+        }
+        const id = cardAt(event.clientX, event.clientY);
+        if (id) {
+          current.id = id;
+          setPeekId(id);
+        }
         return;
       }
       if (current.mode === 'drag') {

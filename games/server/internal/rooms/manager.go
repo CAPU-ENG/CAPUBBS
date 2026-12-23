@@ -177,6 +177,11 @@ func (m *Manager) Leave(user, code string) error {
 	return m.do(user, code, func(r *Room) error { return r.leave(user) })
 }
 
+// Kick removes another player from the room (host only).
+func (m *Manager) Kick(user, code, target string) error {
+	return m.do(user, code, func(r *Room) error { return r.kick(user, target) })
+}
+
 func (m *Manager) Dissolve(user, code string) error {
 	return m.do(user, code, func(r *Room) error {
 		if r.Host != user {
@@ -263,6 +268,20 @@ func (m *Manager) Vote(user, code string, cardIDs []string) error {
 func (m *Manager) Next(user, code string) error {
 	return m.do(user, code, func(r *Room) error {
 		return r.act(user, func(g *dixit.Game, seat int) error { return g.ReadyNext(seat) })
+	})
+}
+
+// Encore is the storyteller asking for another turn after the reveal.
+func (m *Manager) Encore(user, code string) error {
+	return m.do(user, code, func(r *Room) error {
+		return r.act(user, func(g *dixit.Game, seat int) error { return g.RequestEncore(seat) })
+	})
+}
+
+// VoteEncore is a listener's answer to that request.
+func (m *Manager) VoteEncore(user, code string, agree bool) error {
+	return m.do(user, code, func(r *Room) error {
+		return r.act(user, func(g *dixit.Game, seat int) error { return g.VoteEncore(seat, agree) })
 	})
 }
 

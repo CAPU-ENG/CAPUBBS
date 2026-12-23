@@ -90,6 +90,7 @@ export default function RoomLobby({ view, run, busy, onInvite, onPick, onLeave, 
         <Stepper label="手牌数" value={s.handSize} min={4} max={8} disabled={!isHost} onChange={(v) => update({ handSize: v })} />
         <Toggle label="听众出两张" checked={s.twoCards} disabled={!isHost} onChange={(v) => update({ twoCards: v })} />
         <Toggle label="听众可以提名两张" checked={s.doubleVote} disabled={!isHost} onChange={(v) => update({ doubleVote: v })} />
+        <Toggle label="加戏" checked={s.encore} disabled={!isHost} onChange={(v) => update({ encore: v })} />
         <Stepper label="说书时限" value={s.storySeconds} min={20} max={600} step={10} unit="秒" disabled={!isHost} onChange={(v) => update({ storySeconds: v })} />
         <Stepper label="仿写时限" value={s.submitSeconds} min={15} max={600} step={15} unit="秒" disabled={!isHost} onChange={(v) => update({ submitSeconds: v })} />
         <Stepper label="提名时限" value={s.voteSeconds} min={15} max={600} step={15} unit="秒" disabled={!isHost} onChange={(v) => update({ voteSeconds: v })} />
