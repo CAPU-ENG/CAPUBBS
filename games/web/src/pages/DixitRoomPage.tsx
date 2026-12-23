@@ -52,8 +52,19 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
 
   const status = view?.status;
   useEffect(() => {
-    if (status !== 'finished') setScoresOpen(false);
+    // What was open belongs to the stage that just ended; left alone it would
+    // come up again in the next match.
+    setScoresOpen(false);
+    setHistoryOpen(false);
+    setRankingOpen(false);
+    setMenuOpen(false);
+    setTarget('');
+    setConfirm(null);
   }, [status]);
+  const targetGone = target !== '' && view !== null && !view.members.some((m) => m.username === target);
+  useEffect(() => {
+    if (targetGone) setTarget('');
+  }, [targetGone]);
 
   useEffect(() => {
     if (!gone) return;

@@ -178,6 +178,12 @@ func (g *Game) Round() int { return g.slot()/len(g.Seats) + 1 }
 // LastTurn reports whether the match ends after this turn, encores aside.
 func (g *Game) LastTurn() bool { return g.slot()+1 >= g.TotalTurns }
 
+// Decided reports whether the last turn is already scored, so that the match
+// can end however few players are left.
+func (g *Game) Decided() bool {
+	return g.LastTurn() && (g.Phase == PhaseReveal || g.Phase == PhaseEncore)
+}
+
 func (g *Game) StorytellerFor(slot int) int {
 	return (g.StartSeat + slot) % len(g.Seats)
 }
@@ -694,12 +700,13 @@ func (g *Game) EncoreComplete() bool {
 }
 
 // ResolveEncore ends the vote and begins the next turn. The encore needs a yes
-// from every present listener, so a missing answer counts as a no.
+// from every present listener, so a missing answer counts as a no, and enough
+// players for another turn.
 func (g *Game) ResolveEncore(rng *rand.Rand) {
 	if g.Phase != PhaseEncore {
 		return
 	}
-	approved := !g.Seats[g.Turn.Storyteller].Left
+	approved := !g.Seats[g.Turn.Storyteller].Left && g.ActiveCount() >= MinPlayers
 	for i := range g.Seats {
 		if g.IsListener(i) && !g.Turn.EncoreVotes[i] {
 			approved = false

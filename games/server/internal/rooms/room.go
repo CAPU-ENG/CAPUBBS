@@ -388,7 +388,7 @@ func (r *Room) settle() {
 			r.finish()
 			return
 		}
-		if g.ActiveCount() < dixit.MinPlayers {
+		if g.ActiveCount() < dixit.MinPlayers && !g.Decided() {
 			if !r.Paused {
 				r.Paused = true
 				r.remaining = max(0, r.deadline.Sub(now))

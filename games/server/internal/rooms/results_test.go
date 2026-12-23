@@ -46,3 +46,32 @@ func TestNextMatchHasNoGhosts(t *testing.T) {
 	}
 	m.Stop()
 }
+
+// Once the last turn is scored nothing more needs three players, so people
+// leaving early must not keep the rest from the results.
+func TestLeavingTheLastRevealStillEndsTheMatch(t *testing.T) {
+	for _, encore := range []bool{false, true} {
+		m, _, code, teller, listeners := revealRoom(t, 3)
+		r := roomOf(m, code)
+		r.mu.Lock()
+		r.Game.TotalTurns = 1
+		r.mu.Unlock()
+		if encore {
+			must(t, m.Encore(teller, code))
+		}
+		must(t, m.Leave(listeners[0], code))
+		if matchOf(t, m, teller, code).Paused {
+			t.Fatalf("encore %v: paused after the last turn was scored", encore)
+		}
+		if encore {
+			must(t, m.VoteEncore(listeners[1], code, true))
+		} else {
+			must(t, m.Next(teller, code))
+			must(t, m.Next(listeners[1], code))
+		}
+		if v, err := m.View(teller, code); err != nil || v.Status != StatusFinished {
+			t.Fatalf("encore %v: %v, %v", encore, v.Status, err)
+		}
+		m.Stop()
+	}
+}

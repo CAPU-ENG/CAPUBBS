@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { TableView, TurnView } from '../../api';
 import Avatar from '../../components/Avatar';
 import CardPeek from '../../components/CardPeek';
@@ -38,6 +38,9 @@ export default function Gallery({ history, players, hidden }: Props) {
   useLayoutEffect(() => {
     if (!hidden && wall.current) wall.current.scrollLeft = shown.current * pitch();
   }, [hidden]);
+  // An enlarged card does not follow to another painting.
+  const { clear } = peek;
+  useEffect(() => clear(), [index, hidden, clear]);
 
   if (turns.length === 0) return <p className="muted center-block">暂无记录</p>;
 
