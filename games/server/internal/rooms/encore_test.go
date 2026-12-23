@@ -114,28 +114,31 @@ func TestEncoreTimesOutAsRefusal(t *testing.T) {
 }
 
 func TestKick(t *testing.T) {
-	m, _, code, users := setupRoom(t, 5)
+	m, st, code, users := setupRoom(t, 6)
 	if m.Kick(users[1], code, users[2]) == nil {
 		t.Fatal("kicked by a guest")
 	}
 	if m.Kick(users[0], code, users[0]) == nil || m.Kick(users[0], code, "stranger") == nil {
 		t.Fatal("kicked themselves or a stranger")
 	}
-	sub, err := m.Subscribe(users[4], code)
+	sub, err := m.Subscribe(users[5], code)
 	must(t, err)
-	must(t, m.Kick(users[0], code, users[4]))
+	must(t, m.Kick(users[0], code, users[5]))
 	if msg := string(<-sub.C); !strings.Contains(msg, "removed") {
 		t.Fatal(msg)
 	}
-	if currentRoom(m, users[4]) != "" {
+	if currentRoom(m, users[5]) != "" {
 		t.Fatal("still bound to the room")
 	}
 	r := roomOf(m, code)
 	r.mu.Lock()
-	if len(r.seatedPlayers()) != 4 {
+	if len(r.seatedPlayers()) != 5 {
 		t.Fatal("place not freed in the lobby")
 	}
 	r.mu.Unlock()
+	// The lobby takes a kicked player back; another one stays away for now.
+	must(t, m.Join(users[5], code))
+	must(t, m.Kick(users[0], code, users[4]))
 
 	// In a match the seat and score wait; a kicked storyteller loses the turn.
 	must(t, m.Start(users[0], code))
@@ -155,8 +158,46 @@ func TestKick(t *testing.T) {
 	if _, err := m.View(target, code); err == nil {
 		t.Fatal("kicked player still sees the room")
 	}
+	for _, u := range []string{target, users[4]} {
+		if m.Join(u, code) == nil {
+			t.Fatalf("%s came back into the match", u)
+		}
+		if currentRoom(m, u) != "" {
+			t.Fatalf("%s is bound to a room that refused them", u)
+		}
+	}
+	// Someone who left on their own, or was never kicked, is still welcome.
+	var leaver string
+	for _, u := range users[1:] {
+		if u != target && u != users[4] {
+			leaver = u
+			break
+		}
+	}
+	must(t, m.Leave(leaver, code))
+	must(t, m.Join(leaver, code))
+	must(t, m.Join("watcher", code))
+
+	// The refusal survives a restart and ends with the return to the lobby.
+	m.Stop()
+	st.mu.Lock()
+	saved := st.rooms[code]
+	st.mu.Unlock()
+	m = NewManager(platform.NewRegistry(), cards.Placeholder(120, "/p/"), fakeAvatars{}, st, time.Hour, false, t.Logf)
+	m.Restore([]store.RoomRow{{Code: code, Game: GameID, State: saved}})
+	if m.Join(target, code) == nil {
+		t.Fatal("came back after a restart")
+	}
+	r = roomOf(m, code)
+	r.mu.Lock()
+	r.Status = StatusFinished
+	r.mu.Unlock()
+	if m.Join(target, code) == nil {
+		t.Fatal("came back at the results")
+	}
+	must(t, m.Reset(users[0], code))
 	must(t, m.Join(target, code))
-	if v, _ := m.View(target, code); v.You.Role != RolePlayer || v.You.Seat < 0 {
+	if v, _ := m.View(target, code); v.You.Role != RolePlayer {
 		t.Fatalf("%+v", v.You)
 	}
 	m.Stop()

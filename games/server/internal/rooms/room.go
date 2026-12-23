@@ -6,6 +6,7 @@ import (
 	"fmt"
 	mrand "math/rand/v2"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -65,6 +66,9 @@ type Room struct {
 	Game      *dixit.Game
 	CreatedAt time.Time
 	StartedAt time.Time
+	// Kicked lists people the host took out. They may come back while the room
+	// is in the lobby, but not once a match has started, not even to watch.
+	Kicked []string
 
 	// Phase clock. phaseKey identifies the phase the deadline belongs to.
 	// doubleVoteSet records that the host chose for themselves.
@@ -181,8 +185,12 @@ func (r *Room) join(user, avatar string) error {
 		}
 		return nil
 	}
+	if r.Status != StatusLobby && slices.Contains(r.Kicked, user) {
+		return errf(http.StatusForbidden, "你已被踢出，房间回到准备阶段后才能进入")
+	}
 	switch r.Status {
 	case StatusLobby:
+		r.Kicked = slices.DeleteFunc(r.Kicked, func(name string) bool { return name == user })
 		role := RolePlayer
 		if r.playerCount() >= dixit.MaxPlayers || !r.takeSlot(user) {
 			role = RoleSpectator
@@ -219,8 +227,8 @@ func (r *Room) leave(user string) error {
 	return nil
 }
 
-// kick lets the host take another player out. As with leaving, a match keeps
-// their seat, so they can come back with the room code.
+// kick lets the host take another player out. A match keeps their seat and
+// score for the standings, though they cannot return to it.
 func (r *Room) kick(user, target string) error {
 	if r.Host != user {
 		return errNotHost
@@ -230,6 +238,9 @@ func (r *Room) kick(user, target string) error {
 		return errf(http.StatusBadRequest, "只能移出房间内的其他玩家")
 	}
 	r.drop(i, "removed")
+	if !slices.Contains(r.Kicked, target) {
+		r.Kicked = append(r.Kicked, target)
+	}
 	return nil
 }
 
@@ -566,6 +577,7 @@ type snapshot struct {
 	Deadline      time.Time         `json:"deadline"`
 	Paused        bool              `json:"paused"`
 	RemainingM    int64             `json:"remainingMs"`
+	Kicked        []string          `json:"kicked,omitempty"`
 }
 
 func (r *Room) save() {
@@ -576,7 +588,7 @@ func (r *Room) save() {
 		Slots: r.Slots, DoubleVoteSet: r.doubleVoteSet, Code: r.Code, Host: r.Host, Status: r.Status, Settings: r.Settings,
 		Members: r.Members, Game: r.Game, CreatedAt: r.CreatedAt, StartedAt: r.StartedAt,
 		PhaseKey: r.phaseKey, Deadline: r.deadline, Paused: r.Paused,
-		RemainingM: r.remaining.Milliseconds(),
+		RemainingM: r.remaining.Milliseconds(), Kicked: r.Kicked,
 	})
 	if err != nil {
 		r.mgr.logf("snapshot %s: %v", r.Code, err)
@@ -593,6 +605,7 @@ func fromSnapshot(m *Manager, s snapshot) *Room {
 		phaseKey: s.PhaseKey, deadline: s.Deadline, Paused: s.Paused,
 		remaining:  time.Duration(s.RemainingM) * time.Millisecond,
 		lastActive: time.Now(),
+		Kicked:     s.Kicked,
 	}
 	r.resetHostClock()
 	// Rooms saved before seating existed keep their join order.

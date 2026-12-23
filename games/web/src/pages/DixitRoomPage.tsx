@@ -104,7 +104,11 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
     const others = view.match?.seats.filter((s) => !s.left && s.username !== to).length ?? 0;
     const pauses = view.status === 'playing' && !view.match?.paused && others < view.minPlayers;
     setConfirm({
-      message: pauses ? `踢出 ${to} 后人数不足，游戏将暂停。确定踢出？` : `确定将 ${to} 踢出房间？`,
+      message: pauses
+        ? `踢出 ${to} 后人数不足，游戏将暂停，且对方本局不能再进入。确定踢出？`
+        : view.status === 'playing'
+          ? `确定将 ${to} 踢出房间？对方本局不能再进入。`
+          : `确定将 ${to} 踢出房间？`,
       label: '踢出',
       danger: true,
       action: () => void run('kick', { to }),
