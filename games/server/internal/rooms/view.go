@@ -163,7 +163,7 @@ func (r *Room) avatarOf(name string) string {
 	if i := r.member(name); i >= 0 {
 		return r.Members[i].Avatar
 	}
-	return ""
+	return r.Avatars[name]
 }
 
 func (r *Room) revealedTable(table []dixit.TableCard, votes map[int][]string, storyCard string) []TableView {

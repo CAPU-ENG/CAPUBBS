@@ -4,7 +4,8 @@ import { useSession } from '../session';
 
 interface Props {
   title?: ReactNode;
-  back?: string;
+  /** A path to go to, or what to do instead. */
+  back?: string | (() => void);
   right?: ReactNode;
   /** Draws the bar over artwork instead of over the page background. */
   immersive?: boolean;
@@ -23,7 +24,7 @@ export default function TopBar({ title, back, right, immersive, live, className,
   return (
     <header className={`topbar${immersive ? ' immersive' : ''}${back ? '' : ' no-back'}${className ? ` ${className}` : ''}`}>
       {back && (
-        <button className="icon-btn" aria-label="返回" onClick={() => navigate(back)}>
+        <button className="icon-btn" aria-label="返回" onClick={() => (typeof back === 'string' ? navigate(back) : back())}>
           <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
             <path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
           </svg>

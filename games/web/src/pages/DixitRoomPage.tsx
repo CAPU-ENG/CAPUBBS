@@ -42,12 +42,18 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [target, setTarget] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [scoresOpen, setScoresOpen] = useState(false);
 
   useEffect(() => {
     if (!toast) return;
     const id = window.setTimeout(() => setToast(''), 2600);
     return () => window.clearTimeout(id);
   }, [toast]);
+
+  const status = view?.status;
+  useEffect(() => {
+    if (status !== 'finished') setScoresOpen(false);
+  }, [status]);
 
   useEffect(() => {
     if (!gone) return;
@@ -132,16 +138,16 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
   const tone = view.status === 'playing' && view.match ? `tone tone-${view.match.paused ? 'paused' : view.match.phase}` : undefined;
 
   return (
-    <main className={`page room-page status-${view.status}${tone ? ` ${tone}` : ''}`}>
+    <main className={`page room-page status-${view.status}${tone ? ` ${tone}` : ''}${scoresOpen ? ' scores-open' : ''}`}>
       <TopBar
-        title="只言片语"
-        back="/games/dixit"
+        title={scoresOpen ? '分数排行' : '只言片语'}
+        back={scoresOpen ? () => setScoresOpen(false) : '/games/dixit'}
         live={connected}
         hideUser
         className={tone}
         right={
           <span className="topbar-actions">
-            {view.match && (
+            {view.status === 'playing' && view.match && (
               <button className="icon-btn" aria-label="记录" onClick={() => setHistoryOpen(true)}>
                 <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1" />
@@ -150,7 +156,7 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
                 </svg>
               </button>
             )}
-            {view.match && (
+            {view.status === 'playing' && view.match && (
               <button className="icon-btn" aria-label="比分" onClick={() => setRankingOpen(true)}>
                 <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M4 20V11M12 20V5M20 20v-6" />
@@ -176,11 +182,23 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
       {view.status === 'playing' && view.match && (
         <RoomMatch view={view} match={view.match} run={run} busy={busy} clockOffset={clockOffset} onPick={pickSeat} />
       )}
-      {view.status === 'finished' && view.match && <RoomFinished view={view} match={view.match} run={run} busy={busy} />}
+      {view.status === 'finished' && view.match && (
+        <RoomFinished
+          view={view}
+          match={view.match}
+          run={run}
+          busy={busy}
+          scoresOpen={scoresOpen}
+          onScores={() => {
+            setScoresOpen(true);
+            window.scrollTo(0, 0);
+          }}
+        />
+      )}
 
       {/* The lobby has its own exit buttons and seated players use their avatar
           menu; the results screen and match spectators need a way out too. */}
-      {(view.status === 'finished' || (view.status === 'playing' && !seated)) && (
+      {((view.status === 'finished' && !scoresOpen) || (view.status === 'playing' && !seated)) && (
         <footer className="room-footer">
           <button className="btn" onClick={leave}>退出房间</button>
           {isHost && <button className="btn danger-outline" onClick={dissolve}>解散房间</button>}

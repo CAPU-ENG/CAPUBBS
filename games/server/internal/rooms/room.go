@@ -69,6 +69,9 @@ type Room struct {
 	// Kicked lists people the host took out. They may come back while the room
 	// is in the lobby, but not once a match has started, not even to watch.
 	Kicked []string
+	// Avatars keeps the pictures of everyone in the match, so that players who
+	// left still have one on the results.
+	Avatars map[string]string
 
 	// Phase clock. phaseKey identifies the phase the deadline belongs to.
 	// doubleVoteSet records that the host chose for themselves.
@@ -287,6 +290,12 @@ func (r *Room) start(user string) error {
 		return errf(http.StatusBadRequest, "%s", err.Error())
 	}
 	r.Game = g
+	r.Avatars = map[string]string{}
+	for _, mem := range r.Members {
+		if mem.Role == RolePlayer {
+			r.Avatars[mem.Username] = mem.Avatar
+		}
+	}
 	r.Status = StatusPlaying
 	r.StartedAt = time.Now()
 	r.phaseKey = ""
@@ -303,7 +312,8 @@ func (r *Room) applyAutoSettings() {
 	r.Settings.DoubleVote = len(r.seatedPlayers()) > dixit.DoubleVoteMinPlayers
 }
 
-// toLobby clears the finished match; watchers fill free player places.
+// toLobby clears the finished match and the places of those who left it;
+// watchers fill free player places.
 func (r *Room) toLobby() {
 	r.Game = nil
 	r.Status = StatusLobby
@@ -311,6 +321,12 @@ func (r *Room) toLobby() {
 	r.Paused = false
 	r.deadline = time.Time{}
 	r.stopTimer()
+	r.Avatars = nil
+	for i, name := range r.Slots {
+		if name != "" && r.member(name) < 0 {
+			r.Slots[i] = ""
+		}
+	}
 	for i := range r.Members {
 		if r.Members[i].Role == RoleSpectator && len(r.seatedPlayers()) < dixit.MaxPlayers {
 			if r.takeSlot(r.Members[i].Username) {
@@ -578,6 +594,7 @@ type snapshot struct {
 	Paused        bool              `json:"paused"`
 	RemainingM    int64             `json:"remainingMs"`
 	Kicked        []string          `json:"kicked,omitempty"`
+	Avatars       map[string]string `json:"avatars,omitempty"`
 }
 
 func (r *Room) save() {
@@ -588,7 +605,7 @@ func (r *Room) save() {
 		Slots: r.Slots, DoubleVoteSet: r.doubleVoteSet, Code: r.Code, Host: r.Host, Status: r.Status, Settings: r.Settings,
 		Members: r.Members, Game: r.Game, CreatedAt: r.CreatedAt, StartedAt: r.StartedAt,
 		PhaseKey: r.phaseKey, Deadline: r.deadline, Paused: r.Paused,
-		RemainingM: r.remaining.Milliseconds(), Kicked: r.Kicked,
+		RemainingM: r.remaining.Milliseconds(), Kicked: r.Kicked, Avatars: r.Avatars,
 	})
 	if err != nil {
 		r.mgr.logf("snapshot %s: %v", r.Code, err)
@@ -606,6 +623,7 @@ func fromSnapshot(m *Manager, s snapshot) *Room {
 		remaining:  time.Duration(s.RemainingM) * time.Millisecond,
 		lastActive: time.Now(),
 		Kicked:     s.Kicked,
+		Avatars:    s.Avatars,
 	}
 	r.resetHostClock()
 	// Rooms saved before seating existed keep their join order.

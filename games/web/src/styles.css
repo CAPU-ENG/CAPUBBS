@@ -1164,6 +1164,112 @@ button.seat-circle:active { background: var(--brand-soft); }
 .rank-3 .rank { background: #b07a52; color: #fff; }
 .score { font-weight: 760; font-size: 1.125rem; font-variant-numeric: tabular-nums; }
 
+/* Results: a gallery that fills the screen, one painting per turn. */
+.room-page.status-finished:not(.scores-open) { height: 100vh; height: 100dvh; min-height: 600px; }
+.showcase { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.showcase[hidden] { display: none; }
+.showcase + .room-footer { margin-top: 0; padding-top: 0; }
+.gallery { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.gallery-wall {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 14px;
+  margin: 0 -14px;
+  padding: 6px 28px 12px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.gallery-wall::-webkit-scrollbar { display: none; }
+/* A gilded frame around a paper mount; the next one shows at the edge. */
+.painting {
+  flex: 0 0 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 12px 10px;
+  border: 9px solid #a97a2c;
+  border-color: #c99a45 #a5752a #8c6122 #b98a38;
+  border-radius: 4px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px rgba(90, 60, 15, 0.45), inset 0 2px 8px rgba(60, 40, 10, 0.18), 0 8px 18px rgba(40, 30, 10, 0.24);
+  scroll-snap-align: center;
+  scroll-snap-stop: always;
+}
+.painting-head { text-align: center; }
+.painting-clue { font-size: 1.0625rem; font-weight: 700; line-height: 1.4; color: var(--text-strong); overflow-wrap: anywhere; }
+.painting-head .outcome { margin: 2px 0 0; }
+/* Cards are sized from the room left under the clue: the storyteller's takes
+   56% of the height, the others share the rest; 22px goes to each name line. */
+.painting-space { flex: 1; min-height: 0; container-type: size; }
+.painting-cards { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: space-between; }
+.hung { margin: 0; width: var(--w); }
+.hung .card-tile { display: block; width: 100%; cursor: default; }
+.hung-story { --w: min(60cqw, calc((56cqh - 22px) * 2 / 3)); }
+.hung-story .card-tile { box-shadow: 0 0 0 2px var(--gold), 0 6px 16px rgba(0, 0, 0, 0.25); }
+.painting-decoys {
+  --w: min(calc((100cqw - (var(--cols) - 1) * 8px) / var(--cols)), calc((44cqh / var(--rows) - 30px) * 2 / 3));
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 8px;
+  max-width: calc(var(--cols) * var(--w) + (var(--cols) - 1) * 8px + 1px);
+}
+.hung figcaption { display: flex; align-items: center; justify-content: center; gap: 3px; height: 22px; font-size: 0.6875rem; color: var(--text-muted); }
+.hung-story figcaption { font-size: 0.8125rem; font-weight: 700; color: var(--text-strong); }
+.hung-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hung .avatar { font-size: 0.5625rem; }
+.hung-voters {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  flex-wrap: wrap-reverse;
+  justify-content: flex-end;
+  gap: 2px;
+  padding: 14px 3px 3px;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.6));
+}
+.hung-voters .avatar { box-shadow: 0 0 0 1px #fff; }
+.hung-points {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--gold);
+  color: #fff;
+  font-size: 0.625rem;
+  font-weight: 700;
+  line-height: 1rem;
+}
+.gallery-nav { flex: none; display: flex; align-items: center; justify-content: center; gap: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.gallery-nav .icon-btn:disabled { opacity: 0.25; cursor: default; }
+
+/* Scores */
+.chart-readout { display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 0.875rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.chart-readout strong { color: var(--text-strong); overflow-wrap: anywhere; }
+.chart-box { position: relative; margin-top: 8px; }
+.chart-box svg { display: block; touch-action: pan-y; }
+.chart-grid { stroke: var(--line); }
+.chart-tick { fill: var(--text-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart-line { fill: none; stroke: #b4bcb3; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart-line.on { stroke: var(--brand); stroke-width: 3; }
+.chart-lead { stroke: var(--line-strong); stroke-dasharray: 2 2; }
+.chart-cross { stroke: var(--text-muted); }
+.chart-dot { fill: var(--brand); stroke: var(--surface); stroke-width: 2; }
+.chart-face { position: absolute; right: 0; display: block; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; }
+.chart-face::after { content: ""; position: absolute; inset: -1px -8px -1px -14px; }
+.chart-face .avatar { font-size: 0.6875rem; }
+.chart-face.on { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--brand); z-index: 1; }
+.honour-top { display: flex; align-items: center; gap: 10px; }
+.honour-top span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.honour-all { list-style: none; display: flex; flex-wrap: wrap; gap: 8px 12px; margin: 12px 0 0; padding: 0; }
+.honour-all li { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 0.8125rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+
 .toast {
   position: fixed;
   left: 50%;
