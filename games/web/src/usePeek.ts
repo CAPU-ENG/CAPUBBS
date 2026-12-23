@@ -17,6 +17,8 @@ export interface PeekOptions {
 
 interface Press {
   id: string;
+  /** The card that was pressed; it receives the rest of the gesture. */
+  element: HTMLElement;
   pointerId: number;
   startX: number;
   startY: number;
@@ -79,9 +81,22 @@ export function usePeek(options: PeekOptions = {}) {
     setHoverId(null);
   }, []);
 
+  // A pressed card can leave the table before the finger does, when the turn
+  // moves on. Its release then never arrives, and a press left behind would
+  // block every later one, so it ends together with its card.
+  useEffect(() => {
+    if (press.current && !press.current.element.isConnected) clear();
+  });
+
   const onPointerDown = useCallback(
     (id: string) => (event: ReactPointerEvent<HTMLElement>) => {
-      if (press.current || event.button !== 0) return;
+      if (event.button !== 0) return;
+      if (press.current) {
+        // A first finger coming down means the earlier one is gone, even if its
+        // release was never reported; further fingers are ignored.
+        if (!event.isPrimary) return;
+        clear();
+      }
       setHoverId(null);
       const element = event.currentTarget;
       element.setPointerCapture?.(event.pointerId);
@@ -90,9 +105,9 @@ export function usePeek(options: PeekOptions = {}) {
         press.current.mode = 'peek';
         setPeekId(press.current.id);
       }, LONG_PRESS_MS);
-      press.current = { id, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, timer, mode: 'pending' };
+      press.current = { id, element, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, timer, mode: 'pending' };
     },
-    [],
+    [clear],
   );
 
   const onPointerMove = useCallback(
