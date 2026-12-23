@@ -144,7 +144,6 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
   };
   // The menu goes away by itself if that player leaves or the host changes.
   const targetHere = isHost && view.members.some((m) => m.username === target);
-  const seated = view.you.slot >= 0;
   // In a match the bar takes the colour of the current phase.
   const tone = view.status === 'playing' && view.match ? `tone tone-${view.match.paused ? 'paused' : view.match.phase}` : undefined;
 
@@ -207,9 +206,9 @@ export default function DixitRoomPage({ code, me, onLeft }: Props) {
         />
       )}
 
-      {/* The lobby has its own exit buttons and seated players use their avatar
-          menu; the results screen and match spectators need a way out too. */}
-      {((view.status === 'finished' && !scoresOpen) || (view.status === 'playing' && !seated)) && (
+      {/* The lobby has its own exit buttons and a match uses the avatar menu;
+          the results screen needs a way out too. */}
+      {view.status === 'finished' && !scoresOpen && (
         <footer className="room-footer">
           <button className="btn" onClick={leave}>退出房间</button>
           {isHost && <button className="btn danger-outline" onClick={dissolve}>解散房间</button>}

@@ -43,7 +43,7 @@ func TestAddAndRemoveBots(t *testing.T) {
 	for _, mem := range v.Members {
 		if mem.Bot {
 			names = append(names, mem.Username)
-			if !mem.Online || mem.Role != RolePlayer {
+			if !mem.Online {
 				t.Fatalf("bot %+v", mem)
 			}
 		}

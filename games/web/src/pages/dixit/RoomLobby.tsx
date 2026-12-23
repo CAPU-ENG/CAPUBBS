@@ -1,5 +1,4 @@
 import type { RoomView, Settings, SlotView } from '../../api';
-import Avatar from '../../components/Avatar';
 import SeatSpot from '../../components/SeatSpot';
 import Stepper, { Toggle } from '../../components/Stepper';
 import type { RunAction } from '../DixitRoomPage';
@@ -17,19 +16,17 @@ interface Props {
 export default function RoomLobby({ view, run, busy, onInvite, onPick, onLeave, onDissolve }: Props) {
   const isHost = view.host === view.you.username;
   const seated = view.slots.filter((s) => s.username);
-  const spectators = view.members.filter((m) => m.role === 'spectator');
   const s = view.settings;
   const update = (patch: Partial<Settings>) => void run('settings', { settings: { ...s, ...patch } });
   const deckNeeded = seated.length * s.handSize;
   const canStart = seated.length >= view.minPlayers && deckNeeded <= view.deckSize;
-  const canSit = view.you.role !== 'spectator' || seated.length < view.maxPlayers;
 
   return (
     <>
       <section className="board lobby-board">
         <div className="seat-column">
           {view.slots.slice(0, 5).map((slot) => (
-            <SeatSpot key={slot.slot} slot={slot} match={null} canSit={canSit} onSit={(n) => void run('sit', { slot: n })} onPick={onPick} />
+            <SeatSpot key={slot.slot} slot={slot} match={null} onSit={(n) => void run('sit', { slot: n })} onPick={onPick} />
           ))}
         </div>
         <div className="lobby-center">
@@ -46,7 +43,7 @@ export default function RoomLobby({ view, run, busy, onInvite, onPick, onLeave, 
         </div>
         <div className="seat-column">
           {view.slots.slice(5, 10).map((slot) => (
-            <SeatSpot key={slot.slot} slot={slot} match={null} canSit={canSit} onSit={(n) => void run('sit', { slot: n })} onPick={onPick} />
+            <SeatSpot key={slot.slot} slot={slot} match={null} onSit={(n) => void run('sit', { slot: n })} onPick={onPick} />
           ))}
         </div>
       </section>
@@ -68,20 +65,6 @@ export default function RoomLobby({ view, run, busy, onInvite, onPick, onLeave, 
             </button>
           )}
         </div>
-      )}
-
-      {spectators.length > 0 && (
-        <section className="panel">
-          <h2 className="panel-title">观战 <span className="count">{spectators.length}</span></h2>
-          <ul className="member-list compact">
-            {spectators.map((m) => (
-              <li key={m.username} className={`member${m.online ? '' : ' offline'}`}>
-                <Avatar username={m.username} avatar={m.avatar} size={26} />
-                <span className="member-name">{m.username}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
       )}
 
       <section className="panel">

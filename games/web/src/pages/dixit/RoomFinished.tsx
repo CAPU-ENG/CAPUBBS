@@ -40,8 +40,8 @@ export default function RoomFinished({ view, match, run, busy, scoresOpen, onSco
 }
 
 function Scores({ view, match, players }: { view: RoomView; match: MatchView; players: ChartPlayer[] }) {
-  // Your own line first; someone who only watched starts with the winner's.
-  const [selected, setSelected] = useState(view.you.seat >= 0 ? view.you.seat : match.standings[0]?.seat ?? 0);
+  // Your own line first.
+  const [selected, setSelected] = useState(view.you.seat);
   const curves = useMemo(() => scoreCurves(match.history, match.seats.length), [match.history, match.seats.length]);
   const honours = useMemo(() => matchHonours(match.history, match.seats.length), [match.history, match.seats.length]);
 

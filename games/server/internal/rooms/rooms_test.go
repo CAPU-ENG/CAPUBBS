@@ -108,15 +108,11 @@ func TestStartRequiresHostAndPlayers(t *testing.T) {
 		t.Fatal("non-host started")
 	}
 	must(t, m.Start(users[0], code))
-	if err := m.Join("late", code); err != nil {
-		t.Fatal(err)
+	if m.Join("late", code) == nil {
+		t.Fatal("joined a running match")
 	}
-	v, _ := m.View("late", code)
-	if v.You.Role != RoleSpectator || len(v.Match.Seats) != 3 {
-		t.Fatal("late joiner was seated")
-	}
-	if len(v.Match.Hand) != 0 {
-		t.Fatal("spectator sees a hand")
+	if currentRoom(m, "late") != "" {
+		t.Fatal("bound to a room that refused them")
 	}
 }
 
@@ -187,7 +183,7 @@ func TestPauseResumeAndRejoin(t *testing.T) {
 		t.Fatal("not resumed")
 	}
 	v, _ := m.View(leaver, code)
-	if v.You.Role != RolePlayer || v.Match.Seats[v.You.Seat].Score != score || len(v.Match.Hand) != 6 {
+	if v.Match.Seats[v.You.Seat].Score != score || len(v.Match.Hand) != 6 {
 		t.Fatal("seat not restored")
 	}
 }
@@ -372,19 +368,25 @@ func TestTableIsLimitedToTenPlayers(t *testing.T) {
 	for i := 1; i < SlotCount; i++ {
 		must(t, m.Join(fmt.Sprintf("u%d", i), code))
 	}
-	must(t, m.Join("extra", code))
-	v, _ := m.View("extra", code)
-	if v.You.Role != RoleSpectator || v.You.Slot != -1 {
-		t.Fatalf("eleventh player %+v", v.You)
-	}
-	if err := m.Sit("extra", code, 3); err == nil {
-		t.Fatal("spectator took an occupied seat")
+	if m.Join("extra", code) == nil || currentRoom(m, "extra") != "" {
+		t.Fatal("an eleventh player came in")
 	}
 	must(t, m.Leave("u3", code))
-	must(t, m.Sit("extra", code, 3))
-	v, _ = m.View("extra", code)
-	if v.You.Role != RolePlayer || v.You.Slot != 3 {
-		t.Fatalf("spectator did not sit down %+v", v.You)
+	must(t, m.Join("extra", code))
+	if v, _ := m.View("extra", code); v.You.Slot != 3 {
+		t.Fatalf("%+v", v.You)
+	}
+}
+
+// Rooms saved before watching was removed open without the watchers.
+func TestRestoreDropsWatchers(t *testing.T) {
+	m, _ := newTestManager()
+	m.Restore([]store.RoomRow{{Code: "4321", State: []byte(`{"code":"4321","host":"w","status":"lobby","slots":["","a"],` +
+		`"members":[{"username":"w","role":"spectator"},{"username":"a","role":"player"}]}`)}})
+	v, err := m.View("a", "4321")
+	must(t, err)
+	if len(v.Members) != 1 || v.Host != "a" || currentRoom(m, "w") != "" {
+		t.Fatalf("%+v", v)
 	}
 }
 

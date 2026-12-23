@@ -336,7 +336,6 @@ h1, h2, h3, p { margin: 0; }
 .member { display: flex; align-items: center; gap: 10px; min-height: 46px; border-bottom: 1px solid var(--line); }
 .member:last-child { border-bottom: 0; }
 .member.offline .member-name, .member.offline .avatar { opacity: 0.45; }
-.member-list.compact .member { min-height: 36px; }
 .avatar {
   display: grid;
   place-items: center;

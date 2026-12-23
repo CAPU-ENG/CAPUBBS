@@ -113,7 +113,7 @@ func (m *Manager) Create(user string) (string, error) {
 		Host:       user,
 		Status:     StatusLobby,
 		Settings:   dixit.DefaultSettings(),
-		Members:    []Member{{Username: user, Role: RolePlayer, Avatar: avatar}},
+		Members:    []Member{{Username: user, Avatar: avatar}},
 		CreatedAt:  now,
 		lastActive: now,
 	}
@@ -201,7 +201,7 @@ func (m *Manager) Transfer(user, code, to string) error {
 		if i < 0 || to == user {
 			return errf(http.StatusBadRequest, "只能转让给房间内的其他成员")
 		}
-		if r.Members[i].Role != RolePlayer {
+		if r.Members[i].Bot {
 			return errf(http.StatusBadRequest, "只能转让给玩家")
 		}
 		r.Host = to

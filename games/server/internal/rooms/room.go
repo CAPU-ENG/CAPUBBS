@@ -23,18 +23,11 @@ const (
 	StatusFinished Status = "finished"
 )
 
-type Role string
-
-const (
-	RolePlayer    Role = "player"
-	RoleSpectator Role = "spectator"
-)
-
-// Member is someone currently in the room. A player who quits a running match
-// stops being a member but keeps their seat (marked Left) for resuming.
+// Member is someone currently in the room; every member has a place at the
+// table. A player who quits a running match stops being a member but keeps
+// their seat (marked Left) for resuming.
 type Member struct {
 	Username string `json:"username"`
-	Role     Role   `json:"role"`
 	Avatar   string `json:"avatar,omitempty"`
 	// Bot marks a seat the server plays, available in development only.
 	Bot bool `json:"bot,omitempty"`
@@ -67,7 +60,7 @@ type Room struct {
 	CreatedAt time.Time
 	StartedAt time.Time
 	// Kicked lists people the host took out. They may come back while the room
-	// is in the lobby, but not once a match has started, not even to watch.
+	// is in the lobby, but not once a match has started.
 	Kicked []string
 	// Avatars keeps the pictures of everyone in the match, so that players who
 	// left still have one on the results.
@@ -150,8 +143,7 @@ func (r *Room) sit(user string, slot int) error {
 	if slot < 0 || slot >= SlotCount {
 		return errf(http.StatusBadRequest, "座位不存在")
 	}
-	i := r.member(user)
-	if i < 0 {
+	if r.member(user) < 0 {
 		return errNotIn
 	}
 	if r.Slots[slot] == user {
@@ -160,25 +152,9 @@ func (r *Room) sit(user string, slot int) error {
 	if r.Slots[slot] != "" {
 		return errf(http.StatusConflict, "该座位已有人")
 	}
-	if r.Members[i].Role == RoleSpectator {
-		if len(r.seatedPlayers()) >= dixit.MaxPlayers {
-			return errf(http.StatusConflict, "座位已满")
-		}
-		r.Members[i].Role = RolePlayer
-	}
 	r.freeSlot(user)
 	r.Slots[slot] = user
 	return nil
-}
-
-func (r *Room) playerCount() int {
-	n := 0
-	for _, m := range r.Members {
-		if m.Role == RolePlayer {
-			n++
-		}
-	}
-	return n
 }
 
 func (r *Room) join(user, avatar string) error {
@@ -193,23 +169,19 @@ func (r *Room) join(user, avatar string) error {
 	}
 	switch r.Status {
 	case StatusLobby:
+		if !r.takeSlot(user) {
+			return errf(http.StatusConflict, "房间已满")
+		}
 		r.Kicked = slices.DeleteFunc(r.Kicked, func(name string) bool { return name == user })
-		role := RolePlayer
-		if r.playerCount() >= dixit.MaxPlayers || !r.takeSlot(user) {
-			role = RoleSpectator
-		}
-		r.Members = append(r.Members, Member{Username: user, Role: role, Avatar: avatar})
 	default:
-		// Only seated players may come back into a match; others watch.
-		if r.Game != nil {
-			if seat := r.Game.SeatOf(user); seat >= 0 && !r.seatIsBot(seat) {
-				r.Game.SetLeft(seat, false)
-				r.Members = append(r.Members, Member{Username: user, Role: RolePlayer, Avatar: avatar})
-				return nil
-			}
+		// Only the players of the match may come back into it.
+		seat := r.Game.SeatOf(user)
+		if seat < 0 {
+			return errf(http.StatusConflict, "游戏已开始，房间回到准备阶段后才能进入")
 		}
-		r.Members = append(r.Members, Member{Username: user, Role: RoleSpectator, Avatar: avatar})
+		r.Game.SetLeft(seat, false)
 	}
+	r.Members = append(r.Members, Member{Username: user, Avatar: avatar})
 	return nil
 }
 
@@ -265,11 +237,6 @@ func (r *Room) drop(i int, reason string) {
 
 func (r *Room) nextHost() string {
 	for _, m := range r.Members {
-		if m.Role == RolePlayer && !m.Bot {
-			return m.Username
-		}
-	}
-	for _, m := range r.Members {
 		if !m.Bot {
 			return m.Username
 		}
@@ -292,9 +259,7 @@ func (r *Room) start(user string) error {
 	r.Game = g
 	r.Avatars = map[string]string{}
 	for _, mem := range r.Members {
-		if mem.Role == RolePlayer {
-			r.Avatars[mem.Username] = mem.Avatar
-		}
+		r.Avatars[mem.Username] = mem.Avatar
 	}
 	r.Status = StatusPlaying
 	r.StartedAt = time.Now()
@@ -312,8 +277,7 @@ func (r *Room) applyAutoSettings() {
 	r.Settings.DoubleVote = len(r.seatedPlayers()) > dixit.DoubleVoteMinPlayers
 }
 
-// toLobby clears the finished match and the places of those who left it;
-// watchers fill free player places.
+// toLobby clears the finished match and the places of those who left it.
 func (r *Room) toLobby() {
 	r.Game = nil
 	r.Status = StatusLobby
@@ -325,13 +289,6 @@ func (r *Room) toLobby() {
 	for i, name := range r.Slots {
 		if name != "" && r.member(name) < 0 {
 			r.Slots[i] = ""
-		}
-	}
-	for i := range r.Members {
-		if r.Members[i].Role == RoleSpectator && len(r.seatedPlayers()) < dixit.MaxPlayers {
-			if r.takeSlot(r.Members[i].Username) {
-				r.Members[i].Role = RolePlayer
-			}
 		}
 	}
 }
@@ -629,10 +586,13 @@ func fromSnapshot(m *Manager, s snapshot) *Room {
 	// Rooms saved before seating existed keep their join order.
 	if r.seatedPlayers() == nil {
 		for _, mem := range r.Members {
-			if mem.Role == RolePlayer {
-				r.takeSlot(mem.Username)
-			}
+			r.takeSlot(mem.Username)
 		}
+	}
+	// Rooms saved while watching was possible may hold people without a place.
+	r.Members = slices.DeleteFunc(r.Members, func(mem Member) bool { return r.slotOf(mem.Username) < 0 })
+	if len(r.Members) > 0 && r.member(r.Host) < 0 {
+		r.Host = r.nextHost()
 	}
 	return r
 }

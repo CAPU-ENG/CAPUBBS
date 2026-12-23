@@ -22,8 +22,7 @@ const phaseText: Record<string, string> = { story: '说书', submit: '仿写', v
 
 export default function RoomMatch({ view, match, run, busy, clockOffset, onPick }: Props) {
   const seat = view.you.seat;
-  const isPlayer = seat >= 0 && view.you.role === 'player';
-  const isStoryteller = isPlayer && seat === match.storyteller;
+  const isStoryteller = seat === match.storyteller;
   const storyteller = match.seats[match.storyteller];
   const phaseKey = `${match.turnIndex}:${match.phase}`;
 
@@ -54,7 +53,7 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
       : 0;
 
   const revealed = isRevealed(match);
-  const playing = isPlayer && !match.paused && !match.seats[seat].left;
+  const playing = !match.paused && !match.seats[seat].left;
   const needCards = match.phase === 'story' ? 1 : match.cardsPerListener;
   const canStage =
     playing &&
@@ -152,13 +151,12 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
 
   const readyCount = match.seats.filter((s) => !s.left && s.ready).length;
   const activeCount = match.seats.filter((s) => !s.left).length;
-  const iAmReady = isPlayer && Boolean(match.seats[seat]?.ready);
+  const iAmReady = Boolean(match.seats[seat]?.ready);
 
   const waiting = useMemo(() => {
     if (match.paused) return '人数不足，已暂停';
     const lastEncore = match.history[match.history.length - 1]?.encore;
     const encoreResult = lastEncore ? (lastEncore === 'approved' ? '加戏通过，' : '加戏未通过，') : '';
-    if (!isPlayer) return '观战中';
     switch (match.phase) {
       case 'story':
         return isStoryteller ? '' : `${encoreResult}等待 ${storyteller.username} 说书`;
@@ -171,7 +169,7 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
       default:
         return '';
     }
-  }, [match, isPlayer, isStoryteller, storyteller, canAnswer]);
+  }, [match, isStoryteller, storyteller, canAnswer]);
 
   // Face-down cards appear in the middle as players commit, then flip over.
   const playedCount = match.seats.reduce(
@@ -211,7 +209,7 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
       <section className="board">
         <div className="seat-column">
           {left.map((slot) => (
-            <SeatSpot key={slot.slot} slot={slot} match={match} canSit={false} onSit={() => undefined} onPick={onPick} />
+            <SeatSpot key={slot.slot} slot={slot} match={match} onPick={onPick} />
           ))}
         </div>
 
@@ -278,7 +276,7 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
 
         <div className="seat-column">
           {right.map((slot) => (
-            <SeatSpot key={slot.slot} slot={slot} match={match} canSit={false} onSit={() => undefined} onPick={onPick} />
+            <SeatSpot key={slot.slot} slot={slot} match={match} onPick={onPick} />
           ))}
         </div>
       </section>
@@ -316,7 +314,7 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
             <button className="btn primary" disabled={busy} onClick={() => void run('encorevote', { agree: true })}>同意</button>
           </>
         )}
-        {match.phase === 'reveal' && !match.paused && isPlayer && (
+        {match.phase === 'reveal' && !match.paused && (
           <button className="btn primary" disabled={busy || iAmReady} onClick={() => void run('next')}>
             {iAmReady ? '等待其他玩家' : match.lastTurn ? '查看结果' : '下一回合'}
             <span className="sel-count">{readyCount}/{activeCount}</span>
@@ -324,7 +322,7 @@ export default function RoomMatch({ view, match, run, busy, clockOffset, onPick 
         )}
       </div>
 
-      {isPlayer && hand.length > 0 && (
+      {hand.length > 0 && (
         <section className={`hand-fan${canStage ? ' active' : ''}${handPeek.peekId ? ' peeking' : ''}`} style={{ '--hand-count': hand.length } as React.CSSProperties}>
           {hand.map((card, index) => {
             const mid = (hand.length - 1) / 2;

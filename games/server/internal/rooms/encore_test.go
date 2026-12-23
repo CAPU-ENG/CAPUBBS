@@ -176,7 +176,9 @@ func TestKick(t *testing.T) {
 	}
 	must(t, m.Leave(leaver, code))
 	must(t, m.Join(leaver, code))
-	must(t, m.Join("watcher", code))
+	if m.Join("stranger", code) == nil {
+		t.Fatal("a stranger came into the match")
+	}
 
 	// The refusal survives a restart and ends with the return to the lobby.
 	m.Stop()
@@ -197,7 +199,7 @@ func TestKick(t *testing.T) {
 	}
 	must(t, m.Reset(users[0], code))
 	must(t, m.Join(target, code))
-	if v, _ := m.View(target, code); v.You.Role != RolePlayer {
+	if v, _ := m.View(target, code); v.You.Slot < 0 {
 		t.Fatalf("%+v", v.You)
 	}
 	m.Stop()

@@ -30,7 +30,6 @@ type View struct {
 
 type YouView struct {
 	Username string `json:"username"`
-	Role     Role   `json:"role"`
 	Seat     int    `json:"seat"`
 	Slot     int    `json:"slot"`
 }
@@ -50,7 +49,6 @@ type SlotView struct {
 
 type MemberView struct {
 	Username string `json:"username"`
-	Role     Role   `json:"role"`
 	Online   bool   `json:"online"`
 	Bot      bool   `json:"bot,omitempty"`
 	Avatar   string `json:"avatar,omitempty"`
@@ -131,10 +129,7 @@ func (r *Room) view(user string) *View {
 		ServerNow:  time.Now().UnixMilli(),
 	}
 	for _, m := range r.Members {
-		v.Members = append(v.Members, MemberView{Username: m.Username, Role: m.Role, Online: r.online(m.Username), Bot: m.Bot, Avatar: m.Avatar})
-		if m.Username == user {
-			v.You.Role = m.Role
-		}
+		v.Members = append(v.Members, MemberView{Username: m.Username, Online: r.online(m.Username), Bot: m.Bot, Avatar: m.Avatar})
 	}
 	for slot, name := range r.Slots {
 		sv := SlotView{Slot: slot, Seat: -1}

@@ -63,7 +63,7 @@ func (r *Room) addBot(user string) error {
 	if !r.takeSlot(name) {
 		return errf(http.StatusConflict, "座位已满")
 	}
-	r.Members = append(r.Members, Member{Username: name, Role: RolePlayer, Bot: true})
+	r.Members = append(r.Members, Member{Username: name, Bot: true})
 	return nil
 }
 

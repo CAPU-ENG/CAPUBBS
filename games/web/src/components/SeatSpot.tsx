@@ -4,19 +4,19 @@ import Avatar from './Avatar';
 interface Props {
   slot: SlotView;
   match: MatchView | null;
-  canSit: boolean;
-  onSit: (slot: number) => void;
+  /** Given when empty places can be taken. */
+  onSit?: (slot: number) => void;
   /** Called when a taken seat is tapped; the page decides what that means. */
   onPick?: (slot: SlotView) => void;
 }
 
-export default function SeatSpot({ slot, match, canSit, onSit, onPick }: Props) {
+export default function SeatSpot({ slot, match, onSit, onPick }: Props) {
   const place = slot.slot + 1;
 
   if (!slot.username) {
     return (
       <div className="seat-spot empty">
-        {canSit ? (
+        {onSit ? (
           <button className="seat-circle sittable" onClick={() => onSit(slot.slot)} aria-label={`坐到 ${place} 号位`}>
             <span className="seat-plus" aria-hidden="true">+</span>
           </button>

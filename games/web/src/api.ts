@@ -1,6 +1,5 @@
 import { md5LegacyStringHex } from './md5';
 
-export type Role = 'player' | 'spectator';
 export type RoomStatus = 'lobby' | 'playing' | 'finished';
 export type Phase = 'story' | 'submit' | 'vote' | 'reveal' | 'encore' | 'finished';
 
@@ -127,9 +126,9 @@ export interface RoomView {
   game: string;
   host: string;
   status: RoomStatus;
-  you: { username: string; role: Role; seat: number; slot: number };
+  you: { username: string; seat: number; slot: number };
   slots: SlotView[];
-  members: { username: string; role: Role; online: boolean; bot?: boolean; avatar?: string }[];
+  members: { username: string; online: boolean; bot?: boolean; avatar?: string }[];
   settings: Settings;
   deckSize: number;
   allowBots: boolean;
