@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api, type GameInfo } from './api';
+import { matchRoute } from './router';
 
 interface GameInfoValue {
   info: GameInfo | null;
@@ -20,7 +21,13 @@ export function GameInfoProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     api
       .gameInfo()
-      .then((value) => !cancelled && setInfo(value))
+      .then((value) => {
+        if (cancelled) return;
+        setInfo(value);
+        // Fetch the banner while the sign-in check is still under way.
+        const { name } = matchRoute(window.location.pathname);
+        if ((name === 'home' || name === 'dixit') && value.assets?.banner) new Image().src = value.assets.banner;
+      })
       .catch(() => undefined);
     return () => {
       cancelled = true;

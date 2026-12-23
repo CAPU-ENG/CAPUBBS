@@ -170,13 +170,26 @@ export class ApiError extends Error {
 /** On a lossy mobile link a request can hang for minutes; give up and let the caller retry. */
 const REQUEST_LIMIT = 15_000;
 
+/** An answer index.html already asked for, usable once. */
+function takeEarly(path: string, signal: AbortSignal): Promise<Response | null> | null {
+  const waiting = (window as { early?: Record<string, Promise<Response | null>> }).early;
+  const early = waiting?.[path];
+  if (!early) return null;
+  delete waiting[path];
+  return Promise.race([
+    early,
+    new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(new Error('timeout')))),
+  ]);
+}
+
 async function request<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
   let response: Response;
   let data: { error?: unknown } | null;
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), REQUEST_LIMIT);
   try {
-    response = await fetch(`/games/api${path}`, {
+    const early = method === 'GET' ? await takeEarly(path, controller.signal) : null;
+    response = early ?? await fetch(`/games/api${path}`, {
       method,
       credentials: 'same-origin',
       headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },

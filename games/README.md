@@ -121,7 +121,7 @@ games/
 - 分配前房主可移出玩家，房主退出时转给下一位；10 分钟内无人操作（任何人的操作都算）则解散。
 - 分配后不再接受新玩家，退出的人可凭链接回来；房主身份不转移，因此汇总表不会落到他人手里。
   10 分钟后自动解散，期间的操作不延长时间，服务重启也不影响。
-- Banner 为 `web/src/assets/angel-banner.webp`，随前端一起打包，不走 CDN；详情页与只言片语共用 `GamePage`。
+- Banner 为 `web/src/assets/angel-banner.webp`，随前端一起打包；详情页与只言片语共用 `GamePage`。
 - 分配时把房主、每个愿望及其国王与天使写入 `games_matches` 长期保留（参与者写入 `games_match_players`，
   得分与名次均为 0）；分配前解散的房间不留记录。房间快照随解散删除，愿望不进日志。
 
@@ -269,7 +269,10 @@ location /games {
 - 分流：80/443 由 MetroVenture 测试站（`/opt/metroventure-test`）的 Caddy 占用，它加载 `/srv/caddy-sites/*.caddy`，
   其中 `chexiecdn.caddy` 把 `/games` 转发到容器（共用 Docker 网络 `caddy-sites`），首页跳转 `/games/`，其余 404。
   修改该文件后需重启 `metroventure-test-app-1`；部署 MetroVenture 时游戏连接会断开几秒并自动重连。
-- CDN/COS 的 Referer 白名单需包含 `chexiecdn.top`，否则卡面和头像返回 403。
+- CDN/COS 的 Referer 白名单需包含 `chexiecdn.top`，否则前端文件、卡面和头像返回 403。
+- 前端的哈希文件经 CDN 加载：发布构建带 `GAMES_CDN_BASE=https://asset.chexiecdn.top/assets/games/`，并在更新容器之前
+  把 `dist/assets` 传到该路径。页面本身、图标和接口仍由本站提供；不带该变量构建即恢复同源加载。
+- 首屏：`index.html` 在脚本加载的同时就请求登录状态与游戏信息，React 单独成包，更新游戏时不用重新下载。
 
 服务器内存小，不在上面编译：本地构建 `web/dist` 和 linux/amd64 二进制（`CGO_ENABLED=0 GOOS=linux GOARCH=amd64`），
 放进 `tool/games-forum/pkg` 后传到上述目录，再执行：
