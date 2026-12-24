@@ -84,7 +84,7 @@ export default function AngelRoomPage({ code, me, onLeft }: Props) {
       />
 
       {view.drawn && view.king ? (
-        <Received view={view} king={view.king} isHost={isHost} clockOffset={clockOffset} onError={setToast} />
+        <Received view={view} king={view.king} isHost={isHost} busy={busy} run={run} clockOffset={clockOffset} onError={setToast} />
       ) : (
         <Wishing
           view={view}
@@ -223,42 +223,17 @@ function WishForm({ saved, max, busy, run }: { saved: string; max: number; busy:
   );
 }
 
-/**
- * Tells the server once the received wish is really on screen: a page left open
- * in the background gets the wish too, but nobody has read it there.
- */
-function useReportSeen({ code, seen }: AngelView) {
-  useEffect(() => {
-    if (seen) return;
-    let retry = 0;
-    let closed = false;
-    const report = () => {
-      window.clearTimeout(retry);
-      if (document.visibilityState !== 'visible') return;
-      api.action('angel', code, 'seen').catch(() => {
-        if (!closed) retry = window.setTimeout(report, 5000);
-      });
-    };
-    report();
-    document.addEventListener('visibilitychange', report);
-    return () => {
-      closed = true;
-      window.clearTimeout(retry);
-      document.removeEventListener('visibilitychange', report);
-    };
-  }, [code, seen]);
-}
-
 interface ReceivedProps {
   view: AngelView;
   king: NonNullable<AngelView['king']>;
   isHost: boolean;
+  busy: boolean;
+  run: Run;
   clockOffset: number;
   onError: (message: string) => void;
 }
 
-function Received({ view, king, isHost, clockOffset, onError }: ReceivedProps) {
-  useReportSeen(view);
+function Received({ view, king, isHost, busy, run, clockOffset, onError }: ReceivedProps) {
   const now = useNow(clockOffset, view.expiresAt > 0);
   const [image, setImage] = useState('');
   const left = Math.max(0, Math.ceil((view.expiresAt - now) / 1000));
@@ -279,7 +254,7 @@ function Received({ view, king, isHost, clockOffset, onError }: ReceivedProps) {
       <p className="status-line">
         {view.expiresAt > 0
           ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} 后解散`
-          : `还有 ${view.unseen} 人未查看愿望`}
+          : `还有 ${view.unconfirmed} 人未确认`}
       </p>
       <section className="panel wish-card">
         <p className="wish-role">国王</p>
@@ -287,7 +262,10 @@ function Received({ view, king, isHost, clockOffset, onError }: ReceivedProps) {
         <p className="wish-king">{king.username}</p>
         <p className="wish-text">{king.wish}</p>
       </section>
-      <button className="btn primary wide" onClick={() => void save()}>下载图片</button>
+      <button className="btn primary wide" disabled={busy || view.confirmed} onClick={() => void run('confirm')}>
+        {view.confirmed ? '已确认' : '确认'}
+      </button>
+      <button className="btn wide" onClick={() => void save()}>下载图片</button>
       {isHost && <a className="btn wide" href={wishesFileUrl(view.code)} download>下载愿望汇总表</a>}
 
       {image && (

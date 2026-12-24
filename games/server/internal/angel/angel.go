@@ -1,6 +1,6 @@
 // Package angel runs 国王与天使 rooms: everyone writes a wish, the host deals
 // them out so that nobody gets their own, and the room closes shortly after
-// the last player has seen theirs.
+// the last player has confirmed receiving theirs.
 package angel
 
 import (
@@ -31,9 +31,9 @@ const (
 	// WaitLimit closes a room whose wishes were not dealt in time, counted from
 	// its creation whatever happens in it.
 	WaitLimit = 24 * time.Hour
-	// OpenAfterSeen is how long the dealt wishes stay available once every
-	// player has seen the one they received.
-	OpenAfterSeen = 10 * time.Minute
+	// OpenAfterConfirm is how long the dealt wishes stay available once every
+	// player has confirmed the one they received.
+	OpenAfterConfirm = time.Minute
 )
 
 var (
@@ -61,8 +61,8 @@ type player struct {
 	Wish     string `json:"wish"`
 	// King is the index of the player whose wish this one received.
 	King int `json:"king"`
-	// Seen says that the received wish has been on this player's screen.
-	Seen bool `json:"seen,omitempty"`
+	// Confirmed says that this player acknowledged the wish they received.
+	Confirmed bool `json:"confirmed,omitempty"`
 	// Left marks someone who quit after the draw; they may come back.
 	Left bool `json:"left,omitempty"`
 }
@@ -74,7 +74,7 @@ type room struct {
 	Players   []player  `json:"players"`
 	Drawn     bool      `json:"drawn"`
 	CreatedAt time.Time `json:"createdAt"`
-	// ExpiresAt is zero while a drawn room waits for players to see their wish.
+	// ExpiresAt is zero while a drawn room waits for confirmations.
 	ExpiresAt time.Time `json:"expiresAt"`
 
 	subs map[*Sub]struct{}
@@ -325,9 +325,9 @@ func (m *Manager) Draw(user, code string) error {
 	return nil
 }
 
-// Seen records that a player has the received wish in front of them. The last
-// one to do so, whether the others are still here or not, starts the clock.
-func (m *Manager) Seen(user, code string) error {
+// Confirm is a player acknowledging the wish they received. The last one to do
+// so, whether the others are still here or not, starts the clock.
+func (m *Manager) Confirm(user, code string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r, i, err := m.enter(user, code)
@@ -337,22 +337,22 @@ func (m *Manager) Seen(user, code string) error {
 	if !r.Drawn {
 		return platform.Errorf(http.StatusConflict, "愿望尚未分配")
 	}
-	if r.Players[i].Seen {
+	if r.Players[i].Confirmed {
 		return nil
 	}
-	r.Players[i].Seen = true
-	if r.unseen() == 0 {
-		r.ExpiresAt = m.now().Add(OpenAfterSeen)
+	r.Players[i].Confirmed = true
+	if r.unconfirmed() == 0 {
+		r.ExpiresAt = m.now().Add(OpenAfterConfirm)
 	}
 	m.changed(r)
 	return nil
 }
 
-// unseen counts the players who have yet to see the wish they received.
-func (r *room) unseen() int {
+// unconfirmed counts the players who have yet to confirm.
+func (r *room) unconfirmed() int {
 	n := 0
 	for _, p := range r.Players {
-		if !p.Seen {
+		if !p.Confirmed {
 			n++
 		}
 	}
@@ -475,10 +475,10 @@ type View struct {
 	Wish       string       `json:"wish"`
 	Drawn      bool         `json:"drawn"`
 	King       *KingView    `json:"king"`
-	// Seen says whether the viewer's received wish was reported as seen, Unseen
-	// how many players have yet to see theirs.
-	Seen   bool `json:"seen"`
-	Unseen int  `json:"unseen"`
+	// Confirmed says whether the viewer confirmed the received wish,
+	// Unconfirmed how many players have yet to.
+	Confirmed   bool `json:"confirmed"`
+	Unconfirmed int  `json:"unconfirmed"`
 	// ExpiresAt is when a drawn room closes, 0 while that is not settled.
 	ExpiresAt int64 `json:"expiresAt"`
 	ServerNow int64 `json:"serverNow"`
@@ -501,7 +501,7 @@ func (m *Manager) view(r *room, i int) *View {
 	if r.Drawn {
 		king := r.Players[me.King]
 		v.King = &KingView{Username: king.Username, Avatar: king.Avatar, Wish: king.Wish}
-		v.Seen, v.Unseen = me.Seen, r.unseen()
+		v.Confirmed, v.Unconfirmed = me.Confirmed, r.unconfirmed()
 		if !r.ExpiresAt.IsZero() {
 			v.ExpiresAt = r.ExpiresAt.UnixMilli()
 		}
