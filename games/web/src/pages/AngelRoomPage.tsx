@@ -148,22 +148,7 @@ function Wishing({ view, isHost, busy, run, onInvite, onRemove, onDraw }: Wishin
 
       <WishForm saved={view.wish} max={view.maxWish} busy={busy} run={run} />
 
-      <section className="panel">
-        <h2 className="panel-title">玩家 <span className="count">{view.players.length}/{view.maxPlayers}</span></h2>
-        <ul className="member-list">
-          {view.players.map((p) => (
-            <li key={p.username} className={`member${p.online ? '' : ' offline'}`}>
-              <Avatar username={p.username} avatar={p.avatar} size={30} />
-              <span className="member-name">{p.username}</span>
-              {p.username === view.host && <span className="tag">房主</span>}
-              <span className={`tag${p.ready ? ' brand' : ''}`}>{p.ready ? '已许愿' : '未许愿'}</span>
-              {isHost && p.username !== view.you && (
-                <button className="link-btn" disabled={busy} onClick={() => onRemove(p.username)}>移出</button>
-              )}
-            </li>
-          ))}
-        </ul>
-      </section>
+      <PlayerList view={view} busy={busy} onRemove={isHost ? onRemove : undefined} />
 
       {isHost && (
         <div className="sticky-action">
@@ -173,6 +158,38 @@ function Wishing({ view, isHost, busy, run, onInvite, onRemove, onDraw }: Wishin
         </div>
       )}
     </>
+  );
+}
+
+interface PlayerListProps {
+  view: AngelView;
+  busy: boolean;
+  /** Given while the viewer may take players out. */
+  onRemove?: (username: string) => void;
+}
+
+/** Everyone in the room: who has made a wish, and after the draw who has confirmed. */
+function PlayerList({ view, busy, onRemove }: PlayerListProps) {
+  return (
+    <section className="panel">
+      <h2 className="panel-title">玩家 <span className="count">{view.players.length}/{view.maxPlayers}</span></h2>
+      <ul className="member-list">
+        {view.players.map((p) => {
+          const done = view.drawn ? p.confirmed : p.ready;
+          return (
+            <li key={p.username} className={`member${p.online ? '' : ' offline'}`}>
+              <Avatar username={p.username} avatar={p.avatar} size={30} />
+              <span className="member-name">{p.username}</span>
+              {p.username === view.host && <span className="tag">房主</span>}
+              <span className={`tag${done ? ' brand' : ''}`}>{`${done ? '已' : '未'}${view.drawn ? '确认' : '许愿'}`}</span>
+              {onRemove && p.username !== view.you && (
+                <button className="link-btn" disabled={busy} onClick={() => onRemove(p.username)}>移出</button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
@@ -267,6 +284,8 @@ function Received({ view, king, isHost, busy, run, clockOffset, onError }: Recei
       </button>
       <button className="btn wide" onClick={() => void save()}>下载图片</button>
       {isHost && <a className="btn wide" href={wishesFileUrl(view.code)} download>下载愿望汇总表</a>}
+
+      <PlayerList view={view} busy={busy} />
 
       {image && (
         <div className="overlay" onClick={() => setImage('')}>

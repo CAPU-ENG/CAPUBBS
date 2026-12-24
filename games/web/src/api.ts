@@ -149,6 +149,7 @@ export interface AngelPlayer {
   avatar?: string;
   ready: boolean;
   online: boolean;
+  confirmed: boolean;
 }
 
 export interface AngelView {

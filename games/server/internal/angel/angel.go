@@ -33,7 +33,7 @@ const (
 	WaitLimit = 24 * time.Hour
 	// OpenAfterConfirm is how long the dealt wishes stay available once every
 	// player has confirmed the one they received.
-	OpenAfterConfirm = time.Minute
+	OpenAfterConfirm = 10 * time.Minute
 )
 
 var (
@@ -454,6 +454,8 @@ type PlayerView struct {
 	Avatar   string `json:"avatar,omitempty"`
 	Ready    bool   `json:"ready"`
 	Online   bool   `json:"online"`
+	// Confirmed says that they acknowledged the wish they received.
+	Confirmed bool `json:"confirmed"`
 }
 
 type KingView struct {
@@ -496,7 +498,7 @@ func (m *Manager) view(r *room, i int) *View {
 		online[s.user] = true
 	}
 	for _, p := range r.Players {
-		v.Players = append(v.Players, PlayerView{Username: p.Username, Avatar: p.Avatar, Ready: p.Wish != "", Online: online[p.Username]})
+		v.Players = append(v.Players, PlayerView{Username: p.Username, Avatar: p.Avatar, Ready: p.Wish != "", Online: online[p.Username], Confirmed: p.Confirmed})
 	}
 	if r.Drawn {
 		king := r.Players[me.King]

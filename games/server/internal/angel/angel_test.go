@@ -269,7 +269,7 @@ func TestExpiry(t *testing.T) {
 	m.sweep()
 	v, err := m.View("u0", code)
 	must(t, err)
-	if !v.Confirmed || v.Unconfirmed != 1 || v.ExpiresAt != 0 {
+	if !v.Confirmed || v.Unconfirmed != 1 || v.ExpiresAt != 0 || !v.Players[1].Confirmed || v.Players[2].Confirmed {
 		t.Fatalf("%+v", v)
 	}
 	must(t, m.Join("u2", code))
