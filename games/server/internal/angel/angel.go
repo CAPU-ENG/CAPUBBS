@@ -1,5 +1,6 @@
 // Package angel runs 国王与天使 rooms: everyone writes a wish, the host deals
-// them out so that nobody gets their own, and the room closes shortly after.
+// them out so that nobody gets their own, and the room closes shortly after
+// the last player has seen theirs.
 package angel
 
 import (
@@ -30,8 +31,9 @@ const (
 	// WaitLimit closes a room whose wishes were not dealt in time, counted from
 	// its creation whatever happens in it.
 	WaitLimit = 24 * time.Hour
-	// OpenAfterDraw is how long the dealt wishes stay available.
-	OpenAfterDraw = 10 * time.Minute
+	// OpenAfterSeen is how long the dealt wishes stay available once every
+	// player has seen the one they received.
+	OpenAfterSeen = 10 * time.Minute
 )
 
 var (
@@ -59,6 +61,8 @@ type player struct {
 	Wish     string `json:"wish"`
 	// King is the index of the player whose wish this one received.
 	King int `json:"king"`
+	// Seen says that the received wish has been on this player's screen.
+	Seen bool `json:"seen,omitempty"`
 	// Left marks someone who quit after the draw; they may come back.
 	Left bool `json:"left,omitempty"`
 }
@@ -70,6 +74,7 @@ type room struct {
 	Players   []player  `json:"players"`
 	Drawn     bool      `json:"drawn"`
 	CreatedAt time.Time `json:"createdAt"`
+	// ExpiresAt is zero while a drawn room waits for players to see their wish.
 	ExpiresAt time.Time `json:"expiresAt"`
 
 	subs map[*Sub]struct{}
@@ -314,10 +319,44 @@ func (m *Manager) Draw(user, code string) error {
 		r.Players[i].King = king
 	}
 	r.Drawn = true
-	r.ExpiresAt = m.now().Add(OpenAfterDraw)
+	r.ExpiresAt = time.Time{}
 	m.changed(r)
 	m.record(r)
 	return nil
+}
+
+// Seen records that a player has the received wish in front of them. The last
+// one to do so, whether the others are still here or not, starts the clock.
+func (m *Manager) Seen(user, code string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, i, err := m.enter(user, code)
+	if err != nil {
+		return err
+	}
+	if !r.Drawn {
+		return platform.Errorf(http.StatusConflict, "愿望尚未分配")
+	}
+	if r.Players[i].Seen {
+		return nil
+	}
+	r.Players[i].Seen = true
+	if r.unseen() == 0 {
+		r.ExpiresAt = m.now().Add(OpenAfterSeen)
+	}
+	m.changed(r)
+	return nil
+}
+
+// unseen counts the players who have yet to see the wish they received.
+func (r *room) unseen() int {
+	n := 0
+	for _, p := range r.Players {
+		if !p.Seen {
+			n++
+		}
+	}
+	return n
 }
 
 // dealRecord is one line of the permanent record: whose wish went to whom.
@@ -436,7 +475,11 @@ type View struct {
 	Wish       string       `json:"wish"`
 	Drawn      bool         `json:"drawn"`
 	King       *KingView    `json:"king"`
-	// ExpiresAt is when a drawn room closes, 0 before the draw.
+	// Seen says whether the viewer's received wish was reported as seen, Unseen
+	// how many players have yet to see theirs.
+	Seen   bool `json:"seen"`
+	Unseen int  `json:"unseen"`
+	// ExpiresAt is when a drawn room closes, 0 while that is not settled.
 	ExpiresAt int64 `json:"expiresAt"`
 	ServerNow int64 `json:"serverNow"`
 }
@@ -458,7 +501,10 @@ func (m *Manager) view(r *room, i int) *View {
 	if r.Drawn {
 		king := r.Players[me.King]
 		v.King = &KingView{Username: king.Username, Avatar: king.Avatar, Wish: king.Wish}
-		v.ExpiresAt = r.ExpiresAt.UnixMilli()
+		v.Seen, v.Unseen = me.Seen, r.unseen()
+		if !r.ExpiresAt.IsZero() {
+			v.ExpiresAt = r.ExpiresAt.UnixMilli()
+		}
 	}
 	return v
 }
@@ -523,7 +569,7 @@ func (m *Manager) dissolve(r *room, reason string) {
 
 // expire dissolves a room whose time is up.
 func (m *Manager) expire(r *room) bool {
-	if m.now().Before(r.ExpiresAt) {
+	if r.ExpiresAt.IsZero() || m.now().Before(r.ExpiresAt) {
 		return false
 	}
 	if r.Drawn {

@@ -54,6 +54,8 @@ func (s *Server) angelAction(w http.ResponseWriter, r *http.Request, user string
 		err = m.Wish(user, code, body.Wish)
 	case "draw":
 		err = m.Draw(user, code)
+	case "seen":
+		err = m.Seen(user, code)
 	default:
 		err = platform.Errorf(http.StatusNotFound, "接口不存在")
 	}

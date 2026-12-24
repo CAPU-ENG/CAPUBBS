@@ -163,6 +163,11 @@ export interface AngelView {
   drawn: boolean;
   /** Whose wish the viewer received, after the draw. */
   king: { username: string; avatar?: string; wish: string } | null;
+  /** Whether the server knows that the viewer has seen it. */
+  seen: boolean;
+  /** Players who have yet to see the wish they received. */
+  unseen: number;
+  /** 0 until everyone has. */
   expiresAt: number;
   serverNow: number;
 }

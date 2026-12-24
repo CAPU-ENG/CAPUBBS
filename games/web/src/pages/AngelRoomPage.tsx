@@ -223,6 +223,32 @@ function WishForm({ saved, max, busy, run }: { saved: string; max: number; busy:
   );
 }
 
+/**
+ * Tells the server once the received wish is really on screen: a page left open
+ * in the background gets the wish too, but nobody has read it there.
+ */
+function useReportSeen({ code, seen }: AngelView) {
+  useEffect(() => {
+    if (seen) return;
+    let retry = 0;
+    let closed = false;
+    const report = () => {
+      window.clearTimeout(retry);
+      if (document.visibilityState !== 'visible') return;
+      api.action('angel', code, 'seen').catch(() => {
+        if (!closed) retry = window.setTimeout(report, 5000);
+      });
+    };
+    report();
+    document.addEventListener('visibilitychange', report);
+    return () => {
+      closed = true;
+      window.clearTimeout(retry);
+      document.removeEventListener('visibilitychange', report);
+    };
+  }, [code, seen]);
+}
+
 interface ReceivedProps {
   view: AngelView;
   king: NonNullable<AngelView['king']>;
@@ -232,7 +258,8 @@ interface ReceivedProps {
 }
 
 function Received({ view, king, isHost, clockOffset, onError }: ReceivedProps) {
-  const now = useNow(clockOffset, true);
+  useReportSeen(view);
+  const now = useNow(clockOffset, view.expiresAt > 0);
   const [image, setImage] = useState('');
   const left = Math.max(0, Math.ceil((view.expiresAt - now) / 1000));
 
@@ -250,7 +277,9 @@ function Received({ view, king, isHost, clockOffset, onError }: ReceivedProps) {
   return (
     <>
       <p className="status-line">
-        {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')} 后解散
+        {view.expiresAt > 0
+          ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} 后解散`
+          : `还有 ${view.unseen} 人未查看愿望`}
       </p>
       <section className="panel wish-card">
         <p className="wish-role">国王</p>

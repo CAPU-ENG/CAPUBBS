@@ -105,6 +105,7 @@ func TestDealNeverReturnsOwnWish(t *testing.T) {
 
 func TestDrawNeedsHostPlayersAndWishes(t *testing.T) {
 	m, _, _, code := setup(t, 2)
+	refuse(t, m.Seen("u0", code), "seen before the draw")
 	must(t, m.Wish("u0", code, "a"))
 	must(t, m.Wish("u1", code, "b"))
 	refuse(t, m.Draw("u0", code), "draw with two players")
@@ -260,8 +261,25 @@ func TestExpiry(t *testing.T) {
 	sub, err := m.Subscribe("u1", code)
 	must(t, err)
 	<-sub.C
-	c.t = c.t.Add(OpenAfterDraw - time.Second)
-	must(t, m.Leave("u2", code)) // acting does not extend a drawn room
+	// However long it takes, the room waits for the last player to see a wish.
+	must(t, m.Seen("u0", code))
+	must(t, m.Seen("u1", code))
+	must(t, m.Leave("u2", code)) // left without looking
+	c.t = c.t.Add(30 * WaitLimit)
+	m.sweep()
+	v, err := m.View("u0", code)
+	must(t, err)
+	if !v.Seen || v.Unseen != 1 || v.ExpiresAt != 0 {
+		t.Fatalf("%+v", v)
+	}
+	must(t, m.Join("u2", code))
+	if v, _ := m.View("u2", code); v.Seen || v.King == nil {
+		t.Fatalf("%+v", v)
+	}
+	must(t, m.Seen("u2", code))
+	c.t = c.t.Add(OpenAfterSeen - time.Second)
+	must(t, m.Seen("u2", code)) // nothing extends the room any more
+	must(t, m.Leave("u2", code))
 	m.sweep()
 	_, err = m.View("u0", code)
 	must(t, err)
@@ -304,6 +322,10 @@ func TestRestoreKeepsWaitingRooms(t *testing.T) {
 
 func TestRestore(t *testing.T) {
 	m, st, c, code := drawn(t, 4)
+	refuse(t, m.Seen("stranger", code), "a stranger seeing a wish")
+	for i := range 3 {
+		must(t, m.Seen(name(i), code))
+	}
 	must(t, m.Leave("u3", code))
 	before, _ := m.View("u1", code)
 	m2 := NewManager(platform.NewRegistry(), noAvatars{}, m.persist, t.Logf)
@@ -311,13 +333,17 @@ func TestRestore(t *testing.T) {
 	m2.Restore([]store.RoomRow{{Code: code, Game: GameID, State: st[code]}})
 	after, err := m2.View("u1", code)
 	must(t, err)
-	if *after.King != *before.King || after.ExpiresAt != before.ExpiresAt {
+	if *after.King != *before.King || after.Unseen != 1 || !after.Seen {
 		t.Fatalf("%+v became %+v", before, after)
 	}
 	if len(m2.reg.Current("u3")) != 0 {
 		t.Fatal("absent player bound after a restart")
 	}
-	c.t = c.t.Add(OpenAfterDraw)
+	c.t = c.t.Add(WaitLimit)
+	m2.sweep()
+	must(t, m2.Join("u3", code))
+	must(t, m2.Seen("u3", code))
+	c.t = c.t.Add(OpenAfterSeen)
 	m2.sweep()
 	if len(m2.rooms) != 0 {
 		t.Fatal("restored room did not expire")
