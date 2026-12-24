@@ -11,7 +11,7 @@ export const goneText: Record<GoneReason, string> = {
   empty: '房间已关闭',
   missing: '房间不存在',
   removed: '你已被移出房间',
-  stale: '10 分钟无人操作，房间已解散',
+  stale: '一整天未分配愿望，房间已解散',
   expired: '房间已解散',
 };
 

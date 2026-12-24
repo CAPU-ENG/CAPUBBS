@@ -246,9 +246,8 @@ func TestLeavingAfterTheDrawKeepsTheDeal(t *testing.T) {
 
 func TestExpiry(t *testing.T) {
 	m, _, c, code := setup(t, 3)
-	c.t = c.t.Add(IdleLimit - time.Second)
-	must(t, m.Wish("u1", code, "x")) // any action keeps a waiting room open
-	c.t = c.t.Add(IdleLimit - time.Second)
+	c.t = c.t.Add(WaitLimit - time.Second)
+	must(t, m.Wish("u1", code, "x")) // acting does not extend a waiting room
 	m.sweep()
 	_, err := m.View("u0", code)
 	must(t, err)
@@ -273,6 +272,33 @@ func TestExpiry(t *testing.T) {
 	}
 	if cur, _ := m.reg.Current("u0"); cur != "" || len(st) != 0 {
 		t.Fatal("expired room left traces")
+	}
+}
+
+// A waiting room outlives restarts, also one saved with the old ten minutes.
+func TestRestoreKeepsWaitingRooms(t *testing.T) {
+	m, st, c, code := setup(t, 3)
+	must(t, m.Wish("u1", code, "x"))
+	created := c.t
+	var saved room
+	must(t, json.Unmarshal(st[code], &saved))
+	saved.ExpiresAt = created.Add(10 * time.Minute)
+	state, err := json.Marshal(&saved)
+	must(t, err)
+	c.t = created.Add(WaitLimit - time.Second)
+	m2 := NewManager(platform.NewRegistry(), noAvatars{}, m.persist, t.Logf)
+	m2.now = m.now
+	m2.Restore([]store.RoomRow{{Code: code, Game: GameID, State: state}})
+	m2.sweep()
+	v, err := m2.View("u1", code)
+	must(t, err)
+	if v.Wish != "x" || len(v.Players) != 3 {
+		t.Fatalf("%+v", v)
+	}
+	c.t = c.t.Add(time.Second)
+	m2.sweep()
+	if len(m2.rooms) != 0 {
+		t.Fatal("undealt room kept past a day")
 	}
 }
 

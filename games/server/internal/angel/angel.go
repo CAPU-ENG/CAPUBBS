@@ -27,8 +27,9 @@ const (
 	// MaxWish is the longest wish, in characters.
 	MaxWish = 200
 
-	// IdleLimit closes a room still collecting wishes once nobody acts.
-	IdleLimit = 10 * time.Minute
+	// WaitLimit closes a room whose wishes were not dealt in time, counted from
+	// its creation whatever happens in it.
+	WaitLimit = 24 * time.Hour
 	// OpenAfterDraw is how long the dealt wishes stay available.
 	OpenAfterDraw = 10 * time.Minute
 )
@@ -121,7 +122,7 @@ func (m *Manager) Create(user string) (string, error) {
 		Host:      user,
 		Players:   []player{{Username: user, Avatar: avatar}},
 		CreatedAt: now,
-		ExpiresAt: now.Add(IdleLimit),
+		ExpiresAt: now.Add(WaitLimit),
 		subs:      map[*Sub]struct{}{},
 	}
 	m.rooms[code] = r
@@ -154,12 +155,8 @@ func (m *Manager) enter(user, code string) (*room, int, error) {
 	return r, i, nil
 }
 
-// changed records a member's action: waiting rooms get more time, the change
-// is saved and everyone sees it.
+// changed saves a member's action and shows it to everyone.
 func (m *Manager) changed(r *room) {
-	if !r.Drawn {
-		r.ExpiresAt = m.now().Add(IdleLimit)
-	}
 	m.save(r)
 	m.broadcast(r)
 }
@@ -577,6 +574,13 @@ func (m *Manager) Restore(rows []store.RoomRow) {
 		if err := json.Unmarshal(row.State, r); err != nil {
 			m.logf("restore %s: %v", row.Code, err)
 			continue
+		}
+		if !r.Drawn {
+			// Rooms saved while waiting was limited to minutes get the full time.
+			if r.CreatedAt.IsZero() {
+				r.CreatedAt = m.now()
+			}
+			r.ExpiresAt = r.CreatedAt.Add(WaitLimit)
 		}
 		var users []string
 		for _, p := range r.Players {
