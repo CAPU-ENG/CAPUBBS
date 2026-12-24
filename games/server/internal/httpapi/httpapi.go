@@ -132,7 +132,7 @@ func (s *Server) user(h userHandler) http.HandlerFunc {
 }
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
-	resp := map[string]any{"username": nil, "room": nil, "canLogin": s.Forum.Configured()}
+	resp := map[string]any{"username": nil, "rooms": []platform.Room{}, "canLogin": s.Forum.Configured()}
 	user, err := s.Auth.User(r)
 	if err != nil && !errors.Is(err, auth.ErrNotLoggedIn) {
 		s.Logf("auth: %v", err)
@@ -141,9 +141,7 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	}
 	if user != "" {
 		resp["username"] = user
-		if code, game := s.Registry.Current(user); code != "" {
-			resp["room"] = map[string]string{"code": code, "game": game}
-		}
+		resp["rooms"] = s.Registry.Current(user)
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

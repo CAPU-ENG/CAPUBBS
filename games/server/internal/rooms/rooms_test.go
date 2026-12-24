@@ -75,8 +75,10 @@ func setupRoom(t *testing.T, n int) (*Manager, *memStore, string, []string) {
 }
 
 func currentRoom(m *Manager, user string) string {
-	code, _ := m.reg.Current(user)
-	return code
+	if rooms := m.reg.Current(user); len(rooms) > 0 {
+		return rooms[0].Code
+	}
+	return ""
 }
 
 func roomOf(m *Manager, code string) *Room { return m.room(code) }

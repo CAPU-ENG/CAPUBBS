@@ -123,7 +123,7 @@ func TestDrawNeedsHostPlayersAndWishes(t *testing.T) {
 func TestRoomHoldsTwenty(t *testing.T) {
 	m, _, _, code := setup(t, MaxPlayers)
 	refuse(t, m.Join("extra", code), "21st player")
-	if cur, _ := m.reg.Current("extra"); cur != "" {
+	if len(m.reg.Current("extra")) != 0 {
 		t.Fatal("refused player is bound to the room")
 	}
 }
@@ -232,7 +232,7 @@ func TestLeavingAfterTheDrawKeepsTheDeal(t *testing.T) {
 	m, _, _, code := drawn(t, 3)
 	before, _ := m.View("u0", code)
 	must(t, m.Leave("u0", code))
-	if cur, _ := m.reg.Current("u0"); cur != "" {
+	if len(m.reg.Current("u0")) != 0 {
 		t.Fatal("still bound to the room")
 	}
 	refuse(t, m.WriteCSV("u1", code, &bytes.Buffer{}), "summary after the host left")
@@ -270,7 +270,7 @@ func TestExpiry(t *testing.T) {
 	if msg := string(<-sub.C); !strings.Contains(msg, "expired") {
 		t.Fatal(msg)
 	}
-	if cur, _ := m.reg.Current("u0"); cur != "" || len(st) != 0 {
+	if len(m.reg.Current("u0")) != 0 || len(st) != 0 {
 		t.Fatal("expired room left traces")
 	}
 }
@@ -314,7 +314,7 @@ func TestRestore(t *testing.T) {
 	if *after.King != *before.King || after.ExpiresAt != before.ExpiresAt {
 		t.Fatalf("%+v became %+v", before, after)
 	}
-	if cur, _ := m2.reg.Current("u3"); cur != "" {
+	if len(m2.reg.Current("u3")) != 0 {
 		t.Fatal("absent player bound after a restart")
 	}
 	c.t = c.t.Add(OpenAfterDraw)

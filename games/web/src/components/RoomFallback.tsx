@@ -1,4 +1,4 @@
-import type { GameId, Me } from '../api';
+import { roomInTheWay, type GameId, type Me } from '../api';
 import { navigate, roomPath } from '../router';
 import { goneText, type GoneReason } from '../useRoom';
 import TopBar from './TopBar';
@@ -15,7 +15,8 @@ interface Props {
 /** Stands in for a room that is closed, refused or still loading. */
 export default function RoomFallback({ game, title, code, me, gone, error }: Props) {
   const lobby = `/games/${game}`;
-  const elsewhere = !gone && me.room && me.room.code !== code ? me.room : null;
+  const current = gone ? undefined : roomInTheWay(me, game);
+  const elsewhere = current?.code !== code ? current : undefined;
 
   return (
     <main className="page">

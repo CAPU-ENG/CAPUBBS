@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { api, type GameId, type Me } from '../api';
+import { api, roomInTheWay, type GameId, type Me } from '../api';
 import { navigate, roomPath } from '../router';
 
 /** Create or join a room, or go back to the one the account is already in. */
 export default function RoomEntry({ game, me }: { game: GameId; me: Me }) {
   const [joining, setJoining] = useState(false);
+  const current = roomInTheWay(me, game);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -23,9 +24,9 @@ export default function RoomEntry({ game, me }: { game: GameId; me: Me }) {
 
   return (
     <section className="lobby-panel">
-      {me.room ? (
-        <button className="btn primary wide" onClick={() => navigate(roomPath(me.room!.game, me.room!.code))}>
-          返回房间 {me.room.code}
+      {current ? (
+        <button className="btn primary wide" onClick={() => navigate(roomPath(current.game, current.code))}>
+          返回房间 {current.code}
         </button>
       ) : (
         <div className="button-row">

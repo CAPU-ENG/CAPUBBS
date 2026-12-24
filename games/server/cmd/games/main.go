@@ -106,7 +106,7 @@ func main() {
 	if allowBots {
 		logf("bots: enabled, hosts can fill seats with 机器人")
 	}
-	reg := platform.NewRegistry()
+	reg := platform.NewRegistry(angel.GameID)
 	avatars := auth.NewAvatars(forum)
 	mgr := rooms.NewManager(reg, deck, avatars, st, idle, allowBots, logf)
 	saved, err := st.LoadRooms(context.Background())

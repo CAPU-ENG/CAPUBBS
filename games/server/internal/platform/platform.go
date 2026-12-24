@@ -1,5 +1,5 @@
 // Package platform holds what every game shares: user-facing errors, and the
-// registry that keeps room codes unique and accounts in one room at a time.
+// registry that keeps room codes unique and accounts out of a second room.
 package platform
 
 import (
@@ -8,6 +8,7 @@ import (
 	"fmt"
 	mrand "math/rand/v2"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,16 +40,37 @@ const (
 	maxRooms = codeCount / 2
 )
 
-// Registry records which game owns each room code and which room each account
-// is in. It never calls out, so any lock may be held while using it.
+// Registry records which game owns each room code and which rooms each account
+// is in: one among the games played live, and one in each game set apart. It
+// never calls out, so any lock may be held while using it.
 type Registry struct {
 	mu    sync.Mutex
+	apart []string
 	games map[string]string // code -> game
-	users map[string]string // username -> code
+	users map[place]string  // -> code
 }
 
-func NewRegistry() *Registry {
-	return &Registry{games: map[string]string{}, users: map[string]string{}}
+// place is what an account can fill with one room. The game is "" for all
+// games that share a place.
+type place struct{ user, game string }
+
+// Room is a room code together with its game.
+type Room struct {
+	Code string `json:"code"`
+	Game string `json:"game"`
+}
+
+// NewRegistry makes an empty registry. Rooms of the games set apart may stay
+// open for long and leave their players free to join another game.
+func NewRegistry(apart ...string) *Registry {
+	return &Registry{apart: apart, games: map[string]string{}, users: map[place]string{}}
+}
+
+func (g *Registry) place(user, game string) place {
+	if slices.Contains(g.apart, game) {
+		return place{user, game}
+	}
+	return place{user, ""}
 }
 
 func inRoom(code string) *Error {
@@ -79,14 +101,15 @@ func (g *Registry) newCode(game string) (string, error) {
 func (g *Registry) Open(game, user string) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if cur, ok := g.users[user]; ok {
+	at := g.place(user, game)
+	if cur, ok := g.users[at]; ok {
 		return "", inRoom(cur)
 	}
 	code, err := g.newCode(game)
 	if err != nil {
 		return "", err
 	}
-	g.users[user] = code
+	g.users[at] = code
 	return code, nil
 }
 
@@ -96,26 +119,27 @@ func (g *Registry) Restore(game, code string, users []string) {
 	defer g.mu.Unlock()
 	g.games[code] = game
 	for _, u := range users {
-		g.users[u] = code
+		g.users[g.place(u, game)] = code
 	}
 }
 
-// Claim puts user in a room unless they are already in another one.
+// Claim puts user in a room unless another one already fills that place.
 func (g *Registry) Claim(user, code string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if cur, ok := g.users[user]; ok && cur != code {
+	at := g.place(user, g.games[code])
+	if cur, ok := g.users[at]; ok && cur != code {
 		return inRoom(cur)
 	}
-	g.users[user] = code
+	g.users[at] = code
 	return nil
 }
 
 func (g *Registry) Release(user, code string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.users[user] == code {
-		delete(g.users, user)
+	if at := g.place(user, g.games[code]); g.users[at] == code {
+		delete(g.users, at)
 	}
 }
 
@@ -132,12 +156,17 @@ func (g *Registry) Close(code string) {
 	}
 }
 
-// Current returns the room the user is in and its game, or two empty strings.
-func (g *Registry) Current(user string) (code, game string) {
+// Current lists the rooms the user is in, those of games set apart last.
+func (g *Registry) Current(user string) []Room {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	code = g.users[user]
-	return code, g.games[code]
+	rooms := []Room{}
+	for _, game := range append([]string{""}, g.apart...) {
+		if code, ok := g.users[place{user, game}]; ok {
+			rooms = append(rooms, Room{code, g.games[code]})
+		}
+	}
+	return rooms
 }
 
 // NormalizeCode trims a room code; it returns "" when malformed.

@@ -7,8 +7,14 @@ export type GameId = 'dixit' | 'angel';
 
 export interface Me {
   username: string | null;
-  room: { code: string; game: GameId } | null;
+  /** At most one 国王与天使 room and one of any other game. */
+  rooms: { code: string; game: GameId }[];
   canLogin: boolean;
+}
+
+/** The room that keeps the account from entering another one of this game. */
+export function roomInTheWay(me: Me, game: GameId) {
+  return me.rooms.find((room) => (room.game === 'angel') === (game === 'angel'));
 }
 
 export interface Settings {

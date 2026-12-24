@@ -17,12 +17,12 @@ export default function HomePage() {
   return (
     <main className="page">
       <TopBar title="Games" />
-      {me?.room && (
-        <button className="resume-bar" onClick={() => navigate(roomPath(me.room!.game, me.room!.code))}>
-          <span>房间 {me.room.code}</span>
+      {me?.rooms.map((room) => (
+        <button className="resume-bar" key={room.code} onClick={() => navigate(roomPath(room.game, room.code))}>
+          <span>{games.find((game) => game.id === room.game)?.name} {room.code}</span>
           <span className="resume-action">返回</span>
         </button>
-      )}
+      ))}
       <section className="banner-list">
         {games.map((game) => {
           const art = game.art || asset('banner');
