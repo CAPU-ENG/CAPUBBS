@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { api, wishesFileUrl, type AngelView, type Me } from '../api';
 import { copyText } from '../copy';
 import { navigate, roomPath } from '../router';
 import { ANGEL_RULES } from '../rules';
+import { useGameInfo } from '../useGameInfo';
 import { useNow, useRoom } from '../useRoom';
-import { downloadCanvas, drawWish, SAVE_BY_HOLDING } from '../wishImage';
+import { downloadCanvas, drawWish, loadFace, SAVE_BY_HOLDING } from '../wishImage';
 import Avatar from '../components/Avatar';
 import ConfirmDialog from '../components/ConfirmDialog';
 import RoomFallback from '../components/RoomFallback';
@@ -252,24 +253,29 @@ interface ReceivedProps {
 
 function Received({ view, king, isHost, busy, run, clockOffset, onError }: ReceivedProps) {
   const now = useNow(clockOffset, view.expiresAt > 0);
-  const [image, setImage] = useState('');
+  const { assetUrl } = useGameInfo();
+  const [opening, setOpening] = useState(false);
+  const [shown, setShown] = useState<{ canvas: HTMLCanvasElement; url: string } | null>(null);
   const left = Math.max(0, Math.ceil((view.expiresAt - now) / 1000));
+  // Asked for right away, so that opening the wish rarely has to wait for it.
+  const faceUrl = king.avatar ? assetUrl(king.avatar) : '';
+  const face = useMemo(() => loadFace(faceUrl), [faceUrl]);
+  const failed = (err: unknown) => onError(err instanceof Error ? err.message : '图片生成失败');
 
   // Opening the wish is what counts as having received it, so it stays shut
   // until the server has taken note.
   const open = async () => {
+    setOpening(true);
     try {
+      const canvas = drawWish(king.username, king.wish, await face);
       // A data URL, because in-app browsers cannot save blob images.
-      const drawn = drawWish(king.username, king.wish).toDataURL('image/png');
-      if (view.confirmed || (await run('confirm'))) setImage(drawn);
+      const url = canvas.toDataURL('image/png');
+      if (view.confirmed || (await run('confirm'))) setShown({ canvas, url });
     } catch (err) {
-      onError(err instanceof Error ? err.message : '图片生成失败');
+      failed(err);
+    } finally {
+      setOpening(false);
     }
-  };
-  const save = () => {
-    downloadCanvas(drawWish(king.username, king.wish), `国王与天使-${view.code}.png`).catch((err) =>
-      onError(err instanceof Error ? err.message : '图片生成失败'),
-    );
   };
 
   return (
@@ -279,21 +285,28 @@ function Received({ view, king, isHost, busy, run, clockOffset, onError }: Recei
           ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} 后解散`
           : `还有 ${view.unconfirmed} 人未查看愿望`}
       </p>
-      <button className="btn primary wide" disabled={busy} onClick={() => void open()}>查看国王愿望</button>
+      <button className="btn primary wide" disabled={busy || opening} onClick={() => void open()}>查看国王愿望</button>
       {isHost && <a className="btn wide" href={wishesFileUrl(view.code)} download>下载愿望汇总表</a>}
 
       <PlayerList view={view} busy={busy} />
 
-      {image && (
-        <div className="overlay" onClick={() => setImage('')}>
+      {shown && (
+        <div className="overlay" onClick={() => setShown(null)}>
           <div className="wish-image" role="dialog" aria-modal="true" aria-label="国王愿望" onClick={(e) => e.stopPropagation()}>
             <div className="wish-scroll">
-              <img className="saveable" src={image} alt={`${king.username}：${king.wish}`} />
+              <img className="saveable" src={shown.url} alt={`${king.username}：${king.wish}`} />
             </div>
             {SAVE_BY_HOLDING && <p>长按图片保存</p>}
             <div className="button-row">
-              <button className="btn" onClick={() => setImage('')}>返回</button>
-              {!SAVE_BY_HOLDING && <button className="btn primary" onClick={save}>下载图片</button>}
+              <button className="btn" onClick={() => setShown(null)}>返回</button>
+              {!SAVE_BY_HOLDING && (
+                <button
+                  className="btn primary"
+                  onClick={() => void downloadCanvas(shown.canvas, `国王与天使-${view.code}.png`).catch(failed)}
+                >
+                  下载图片
+                </button>
+              )}
             </div>
           </div>
         </div>
