@@ -164,7 +164,7 @@ export interface AngelView {
   drawn: boolean;
   /** Whose wish the viewer received, after the draw. */
   king: { username: string; avatar?: string; wish: string } | null;
-  /** Whether the viewer confirmed receiving it. */
+  /** Whether the viewer has opened it. */
   confirmed: boolean;
   /** Players who have yet to. */
   unconfirmed: number;

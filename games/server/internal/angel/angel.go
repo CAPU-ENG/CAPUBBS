@@ -325,7 +325,7 @@ func (m *Manager) Draw(user, code string) error {
 	return nil
 }
 
-// Confirm is a player acknowledging the wish they received. The last one to do
+// Confirm is a player opening the wish they received. The last one to do
 // so, whether the others are still here or not, starts the clock.
 func (m *Manager) Confirm(user, code string) error {
 	m.mu.Lock()

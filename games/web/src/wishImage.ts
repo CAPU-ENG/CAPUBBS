@@ -29,7 +29,7 @@ export function drawWish(king: string, wish: string): HTMLCanvasElement {
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('图片生成失败');
   ctx.font = WISH_FONT;
-  const lines = wrap(ctx, wish, WIDTH - PAD * 2);
+  const lines = wrap(ctx, wish.replace(/\n{3,}/g, '\n\n'), WIDTH - PAD * 2);
   const wishHeight = Math.max(MIN_WISH_HEIGHT, lines.length * WISH_LINE);
   const top = 330;
   canvas.width = WIDTH;

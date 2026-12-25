@@ -168,7 +168,7 @@ interface PlayerListProps {
   onRemove?: (username: string) => void;
 }
 
-/** Everyone in the room: who has made a wish, and after the draw who has confirmed. */
+/** Everyone in the room: who has made a wish, and after the draw who has opened theirs. */
 function PlayerList({ view, busy, onRemove }: PlayerListProps) {
   return (
     <section className="panel">
@@ -181,7 +181,7 @@ function PlayerList({ view, busy, onRemove }: PlayerListProps) {
               <Avatar username={p.username} avatar={p.avatar} size={30} />
               <span className="member-name">{p.username}</span>
               {p.username === view.host && <span className="tag">房主</span>}
-              <span className={`tag${done ? ' brand' : ''}`}>{`${done ? '已' : '未'}${view.drawn ? '确认' : '许愿'}`}</span>
+              <span className={`tag${done ? ' brand' : ''}`}>{`${done ? '已' : '未'}${view.drawn ? '查看' : '许愿'}`}</span>
               {onRemove && p.username !== view.you && (
                 <button className="link-btn" disabled={busy} onClick={() => onRemove(p.username)}>移出</button>
               )}
@@ -255,15 +255,21 @@ function Received({ view, king, isHost, busy, run, clockOffset, onError }: Recei
   const [image, setImage] = useState('');
   const left = Math.max(0, Math.ceil((view.expiresAt - now) / 1000));
 
-  const save = async () => {
+  // Opening the wish is what counts as having received it, so it stays shut
+  // until the server has taken note.
+  const open = async () => {
     try {
-      const canvas = drawWish(king.username, king.wish);
       // A data URL, because in-app browsers cannot save blob images.
-      if (SAVE_BY_HOLDING) setImage(canvas.toDataURL('image/png'));
-      else await downloadCanvas(canvas, `国王与天使-${view.code}.png`);
+      const drawn = drawWish(king.username, king.wish).toDataURL('image/png');
+      if (view.confirmed || (await run('confirm'))) setImage(drawn);
     } catch (err) {
       onError(err instanceof Error ? err.message : '图片生成失败');
     }
+  };
+  const save = () => {
+    downloadCanvas(drawWish(king.username, king.wish), `国王与天使-${view.code}.png`).catch((err) =>
+      onError(err instanceof Error ? err.message : '图片生成失败'),
+    );
   };
 
   return (
@@ -271,28 +277,24 @@ function Received({ view, king, isHost, busy, run, clockOffset, onError }: Recei
       <p className="status-line">
         {view.expiresAt > 0
           ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} 后解散`
-          : `还有 ${view.unconfirmed} 人未确认`}
+          : `还有 ${view.unconfirmed} 人未查看愿望`}
       </p>
-      <section className="panel wish-card">
-        <p className="wish-role">国王</p>
-        <Avatar username={king.username} avatar={king.avatar} size={56} />
-        <p className="wish-king">{king.username}</p>
-        <p className="wish-text">{king.wish}</p>
-      </section>
-      <button className="btn primary wide" disabled={busy || view.confirmed} onClick={() => void run('confirm')}>
-        {view.confirmed ? '已确认' : '确认'}
-      </button>
-      <button className="btn wide" onClick={() => void save()}>下载图片</button>
+      <button className="btn primary wide" disabled={busy} onClick={() => void open()}>查看国王愿望</button>
       {isHost && <a className="btn wide" href={wishesFileUrl(view.code)} download>下载愿望汇总表</a>}
 
       <PlayerList view={view} busy={busy} />
 
       {image && (
         <div className="overlay" onClick={() => setImage('')}>
-          <div className="wish-image" role="dialog" aria-modal="true" aria-label="长按图片保存" onClick={(e) => e.stopPropagation()}>
-            <img className="saveable" src={image} alt="愿望图片" />
-            <p>长按图片保存</p>
-            <button className="btn" onClick={() => setImage('')}>关闭</button>
+          <div className="wish-image" role="dialog" aria-modal="true" aria-label="国王愿望" onClick={(e) => e.stopPropagation()}>
+            <div className="wish-scroll">
+              <img className="saveable" src={image} alt={`${king.username}：${king.wish}`} />
+            </div>
+            {SAVE_BY_HOLDING && <p>长按图片保存</p>}
+            <div className="button-row">
+              <button className="btn" onClick={() => setImage('')}>返回</button>
+              {!SAVE_BY_HOLDING && <button className="btn primary" onClick={save}>下载图片</button>}
+            </div>
           </div>
         </div>
       )}

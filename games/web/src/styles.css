@@ -1060,12 +1060,11 @@ button.seat-circle:active { background: var(--brand-soft); }
 .wish-form { display: flex; flex-direction: column; gap: 10px; }
 .wish-form textarea { resize: none; }
 .wish-text { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-strong); }
-.wish-card { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 24px 18px 32px; border-color: var(--gold); text-align: center; }
-.wish-role { color: var(--gold); font-size: 0.8125rem; font-weight: 700; }
-.wish-king { max-width: 100%; overflow-wrap: anywhere; font-weight: 700; color: var(--text-strong); }
-.wish-card .wish-text { margin-top: 16px; font-size: 1.25rem; font-weight: 600; line-height: 1.6; }
-.wish-image { display: flex; flex-direction: column; align-items: center; gap: 12px; color: #fff; }
-.wish-image img { max-height: calc(100dvh - 160px); border-radius: var(--radius); }
+.wish-image { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 12px; color: #fff; }
+/* A long wish scrolls instead of shrinking until nobody can read it. */
+.wish-scroll { width: min(100%, 380px); max-height: calc(100dvh - 160px); overflow-y: auto; border-radius: var(--radius); }
+.wish-scroll img { display: block; width: 100%; }
+.wish-image .button-row { width: min(100%, 380px); }
 /* The one image that must answer a long press. */
 .saveable { pointer-events: auto; -webkit-touch-callout: default; -webkit-user-select: auto; user-select: auto; }
 
